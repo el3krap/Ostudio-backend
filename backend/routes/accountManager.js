@@ -2,6 +2,17 @@
 
 const express = require('express');
 const mongoose = require('mongoose');
+const multer = require('multer');
+const cloudinary = require('cloudinary').v2;
+
+// Cloudinary credentials are read only from backend environment variables
+// (نفس المتغيرات المستخدمة في routes/manager.js).
+cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+    secure: true,
+});
 
 const router = express.Router();
 
@@ -33,6 +44,17 @@ router.use(
 
 
 // ======================================================
+// Constants
+// ======================================================
+
+const ACTIVE_STATUSES = ['active', 'approved'];
+
+// Vercel limits a serverless request body to ~4.5 MB,
+// so the proxied upload is capped below that.
+const MAX_BRIEF_SIZE_BYTES = 4 * 1024 * 1024;
+
+
+// ======================================================
 // Helpers
 // ======================================================
 
@@ -60,6 +82,15 @@ function normalizeDate(value) {
 }
 
 
+function populateProject(query) {
+    return query
+        .populate('createdBy', 'name email role')
+        .populate('assignedCoordinator', 'name email role status')
+        .populate('assignedDesigner', 'name email role')
+        .populate('assignedPresenter', 'name email role');
+}
+
+
 function buildProjectData(body = {}) {
     const data = {};
 
@@ -83,9 +114,10 @@ function buildProjectData(body = {}) {
     }
 
     // --------------------------------------------------
-    // Brief File Metadata (uploaded to Firebase Storage)
-    // The binary file is uploaded by the Frontend. This API
-    // stores only its URL and metadata on the Project.
+    // Brief File Metadata
+    // The file itself is uploaded through POST
+    // /projects/upload-brief (stored on Cloudinary).
+    // The project stores only its URL and metadata.
     // --------------------------------------------------
 
     if (body.briefFileUrl !== undefined) {
@@ -123,7 +155,6 @@ function buildProjectData(body = {}) {
             String(body.description);
     }
 
-
     // --------------------------------------------------
     // Manager Notes
     // --------------------------------------------------
@@ -132,7 +163,6 @@ function buildProjectData(body = {}) {
         data.managerNotes =
             String(body.managerNotes);
     }
-
 
     // --------------------------------------------------
     // Dates
@@ -147,7 +177,6 @@ function buildProjectData(body = {}) {
         data.deadline =
             normalizeDate(body.deadline);
     }
-
 
     // --------------------------------------------------
     // IMPORTANT
@@ -167,6 +196,178 @@ function buildProjectData(body = {}) {
 }
 
 
+/**
+ * Notify every active Manager that a project was created by an
+ * Account Manager (Managers can see ALL projects).
+ * Failure must never undo project creation.
+ */
+async function notifyManagers({ project, sender, senderName }) {
+    try {
+        const managers = await User.find({
+            role: 'manager',
+            status: { $in: ACTIVE_STATUSES },
+        }).select('_id');
+
+        if (!managers.length) {
+            return;
+        }
+
+        await Notification.insertMany(
+            managers.map((manager) => ({
+                recipient: manager._id,
+                sender,
+                type: 'project-created',
+                title: 'مشروع جديد من Account Manager',
+                message: `${senderName || 'Account Manager'} أنشأ مشروعًا جديدًا: ${project.projectName}`,
+                project: project._id,
+                link: `/manager/projects/${project._id}`,
+                isRead: false,
+            }))
+        );
+    } catch (error) {
+        console.error(
+            'Account Manager → managers notification error:',
+            error.message
+        );
+    }
+}
+
+
+// ======================================================
+// UPLOAD PROJECT BRIEF
+// ======================================================
+//
+// POST /api/account-manager/projects/upload-brief
+//
+// multipart/form-data, field name: "file"
+//
+// The file is uploaded to Cloudinary (NOT the Vercel filesystem
+// and NOT Firebase Storage). Same response shape as
+// POST /api/manager/projects/upload-brief.
+// ======================================================
+
+const briefUploadMiddleware = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+        fileSize: MAX_BRIEF_SIZE_BYTES,
+        files: 1,
+    },
+}).single('file');
+
+
+function handleBriefUpload(req, res, next) {
+    briefUploadMiddleware(req, res, (error) => {
+        if (!error) {
+            return next();
+        }
+
+        if (error instanceof multer.MulterError) {
+            if (error.code === 'LIMIT_FILE_SIZE') {
+                return res.status(413).json({
+                    success: false,
+                    message: 'حجم الملف أكبر من 4 MB. اختر ملفًا أصغر.',
+                });
+            }
+
+            return res.status(400).json({
+                success: false,
+                message: 'تعذر قراءة الملف المرفوع.',
+            });
+        }
+
+        console.error('Account Manager upload parsing error:', error);
+
+        return res.status(400).json({
+            success: false,
+            message: 'تعذر قراءة الملف المرفوع.',
+        });
+    });
+}
+
+
+router.post(
+    '/projects/upload-brief',
+    handleBriefUpload,
+    async (req, res) => {
+        try {
+            if (!req.file) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'لم يتم اختيار ملف.',
+                });
+            }
+
+            const missingConfig = [
+                'CLOUDINARY_CLOUD_NAME',
+                'CLOUDINARY_API_KEY',
+                'CLOUDINARY_API_SECRET',
+            ].filter((key) => !process.env[key]);
+
+            if (missingConfig.length) {
+                console.error(
+                    'Cloudinary configuration is incomplete:',
+                    missingConfig.join(', ')
+                );
+
+                return res.status(503).json({
+                    success: false,
+                    message: 'خدمة رفع الملفات غير مهيأة على الخادم.',
+                });
+            }
+
+            const safeOriginalName = String(req.file.originalname || 'brief-file')
+                .replace(/[\/]/g, '_')
+                .replace(/[^a-zA-Z0-9._-]/g, '_')
+                .slice(0, 120);
+
+            const uploadResult = await new Promise((resolve, reject) => {
+                const uploadStream = cloudinary.uploader.upload_stream(
+                    {
+                        resource_type: 'auto',
+                        folder: 'ostudio/briefs',
+                        use_filename: false,
+                        unique_filename: true,
+                        filename_override: safeOriginalName,
+                    },
+                    (error, result) => {
+                        if (error) return reject(error);
+
+                        if (!result) {
+                            return reject(
+                                new Error('Cloudinary returned an empty upload result.')
+                            );
+                        }
+
+                        resolve(result);
+                    }
+                );
+
+                uploadStream.end(req.file.buffer);
+            });
+
+            return res.status(201).json({
+                success: true,
+                url: uploadResult.secure_url,
+                fileName: req.file.originalname,
+                mimeType: req.file.mimetype,
+                size: uploadResult.bytes || req.file.size,
+                storagePath: uploadResult.public_id,
+                publicId: uploadResult.public_id,
+                resourceType: uploadResult.resource_type,
+                format: uploadResult.format || null,
+            });
+        } catch (error) {
+            console.error('Account Manager Cloudinary upload error:', error);
+
+            return res.status(502).json({
+                success: false,
+                message: 'فشل رفع الملف إلى خدمة التخزين. حاول مرة أخرى.',
+            });
+        }
+    }
+);
+
+
 // ======================================================
 // GET ACTIVE COORDINATORS
 // ======================================================
@@ -181,7 +382,7 @@ router.get(
         try {
             const coordinators = await User.find({
                 role: 'coordinator',
-                status: { $in: ['active', 'approved'] },
+                status: { $in: ACTIVE_STATUSES },
             })
                 .select('_id name email role status')
                 .sort({ name: 1 })
@@ -194,6 +395,7 @@ router.get(
             });
         } catch (error) {
             console.error('Account Manager coordinators error:', error);
+
             return res.status(500).json({
                 success: false,
                 message: 'Failed to load Coordinators.',
@@ -208,44 +410,29 @@ router.get(
 // ======================================================
 //
 // Account Manager sees ONLY projects created by them.
+// (Managers see ALL projects from /api/manager/projects.)
 // ======================================================
 
 router.get(
     '/projects',
     async (req, res) => {
         try {
-
             const projects =
                 await Project.find({
-                    createdBy:
-                        req.user.mongoId,
+                    createdBy: req.user.mongoId,
                 })
-                    .populate(
-                        'assignedCoordinator',
-                        'name email role status'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    )
-                    .sort({
-                        createdAt: -1,
-                    })
+                    .populate('assignedCoordinator', 'name email role status')
+                    .populate('assignedDesigner', 'name email role')
+                    .populate('assignedPresenter', 'name email role')
+                    .sort({ createdAt: -1 })
                     .lean();
-
 
             return res.status(200).json({
                 success: true,
                 projects,
                 data: projects,
             });
-
         } catch (error) {
-
             console.error(
                 '❌ Account Manager get projects error:',
                 error
@@ -253,8 +440,7 @@ router.get(
 
             return res.status(500).json({
                 success: false,
-                message:
-                    'Failed to load your projects.',
+                message: 'Failed to load your projects.',
             });
         }
     }
@@ -269,43 +455,24 @@ router.get(
     '/projects/:projectId',
     async (req, res) => {
         try {
-
-            const {
-                projectId,
-            } = req.params;
-
+            const { projectId } = req.params;
 
             if (!isValidObjectId(projectId)) {
                 return res.status(400).json({
                     success: false,
-                    message:
-                        'Invalid project ID.',
+                    message: 'Invalid project ID.',
                 });
             }
 
-
-            const project =
-                await Project.findOne({
+            const project = await populateProject(
+                Project.findOne({
                     _id: projectId,
 
                     // IMPORTANT:
-                    // Ownership is enforced on Backend.
-                    createdBy:
-                        req.user.mongoId,
+                    // Ownership is enforced on the Backend.
+                    createdBy: req.user.mongoId,
                 })
-                    .populate(
-                        'assignedCoordinator',
-                        'name email role status'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    );
-
+            );
 
             if (!project) {
                 return res.status(404).json({
@@ -315,15 +482,12 @@ router.get(
                 });
             }
 
-
             return res.status(200).json({
                 success: true,
                 project,
                 data: project,
             });
-
         } catch (error) {
-
             console.error(
                 '❌ Account Manager get project error:',
                 error
@@ -331,8 +495,7 @@ router.get(
 
             return res.status(500).json({
                 success: false,
-                message:
-                    'Failed to load the project.',
+                message: 'Failed to load the project.',
             });
         }
     }
@@ -343,28 +506,46 @@ router.get(
 // CREATE PROJECT
 // ======================================================
 //
-// Account Manager can create projects.
-//
 // createdBy ALWAYS comes from req.user.mongoId.
 // Never from req.body.
+//
+// The Coordinator may be sent as `assignedCoordinator`
+// or `coordinatorId` (both are accepted).
 // ======================================================
 
 router.post(
     '/projects',
     async (req, res) => {
         try {
+            let projectData;
 
-            const projectData = buildProjectData(req.body);
-            const coordinatorId = req.body?.assignedCoordinator;
+            try {
+                projectData = buildProjectData(req.body);
+            } catch (validationError) {
+                return res.status(400).json({
+                    success: false,
+                    message: validationError.message,
+                });
+            }
 
-            if (!projectData.projectName || !projectData.projectName.trim()) {
+            const coordinatorId =
+                req.body?.assignedCoordinator ||
+                req.body?.coordinatorId;
+
+            if (
+                !projectData.projectName ||
+                !projectData.projectName.trim()
+            ) {
                 return res.status(400).json({
                     success: false,
                     message: 'Project name is required.',
                 });
             }
 
-            if (!coordinatorId || !isValidObjectId(coordinatorId)) {
+            if (
+                !coordinatorId ||
+                !isValidObjectId(coordinatorId)
+            ) {
                 return res.status(400).json({
                     success: false,
                     message: 'Please select a valid Coordinator.',
@@ -374,13 +555,14 @@ router.post(
             const coordinator = await User.findOne({
                 _id: coordinatorId,
                 role: 'coordinator',
-                status: { $in: ['active', 'approved'] },
+                status: { $in: ACTIVE_STATUSES },
             }).select('_id name email role status');
 
             if (!coordinator) {
                 return res.status(400).json({
                     success: false,
-                    message: 'The selected Coordinator is not active or approved.',
+                    message:
+                        'The selected Coordinator is not active or approved.',
                 });
             }
 
@@ -403,8 +585,7 @@ router.post(
 
             await project.save();
 
-
-            // Notify only the Coordinator assigned to this project.
+            // Notify ONLY the Coordinator assigned to this project.
             try {
                 await Notification.create({
                     recipient: coordinator._id,
@@ -424,37 +605,24 @@ router.post(
                 );
             }
 
+            // Managers see every project, so they are notified too.
+            await notifyManagers({
+                project,
+                sender: req.user.mongoId,
+                senderName: req.user.name,
+            });
 
-            const populatedProject =
-                await Project.findById(
-                    project._id
-                )
-                    .populate(
-                        'assignedCoordinator',
-                        'name email role status'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    );
-
+            const populatedProject = await populateProject(
+                Project.findById(project._id)
+            );
 
             return res.status(201).json({
                 success: true,
-                message:
-                    'Project created successfully.',
-                project:
-                    populatedProject,
-                data:
-                    populatedProject,
+                message: 'Project created successfully.',
+                project: populatedProject,
+                data: populatedProject,
             });
-
         } catch (error) {
-
             console.error(
                 '❌ Account Manager create project error:',
                 error
@@ -462,8 +630,7 @@ router.post(
 
             return res.status(500).json({
                 success: false,
-                message:
-                    'Failed to create project.',
+                message: 'Failed to create project.',
             });
         }
     }
@@ -487,28 +654,19 @@ router.put(
     '/projects/:projectId',
     async (req, res) => {
         try {
-
-            const {
-                projectId,
-            } = req.params;
-
+            const { projectId } = req.params;
 
             if (!isValidObjectId(projectId)) {
                 return res.status(400).json({
                     success: false,
-                    message:
-                        'Invalid project ID.',
+                    message: 'Invalid project ID.',
                 });
             }
 
-
-            const project =
-                await Project.findOne({
-                    _id: projectId,
-                    createdBy:
-                        req.user.mongoId,
-                });
-
+            const project = await Project.findOne({
+                _id: projectId,
+                createdBy: req.user.mongoId,
+            });
 
             if (!project) {
                 return res.status(404).json({
@@ -518,67 +676,43 @@ router.put(
                 });
             }
 
+            let updateData;
 
-            const updateData =
-                buildProjectData(req.body);
+            try {
+                updateData = buildProjectData(req.body);
+            } catch (validationError) {
+                return res.status(400).json({
+                    success: false,
+                    message: validationError.message,
+                });
+            }
 
-
-            // --------------------------------------------------
             // Prevent empty project name
-            // --------------------------------------------------
-
             if (
-                updateData.projectName !==
-                    undefined &&
+                updateData.projectName !== undefined &&
                 !updateData.projectName.trim()
             ) {
                 return res.status(400).json({
                     success: false,
-                    message:
-                        'Project name cannot be empty.',
+                    message: 'Project name cannot be empty.',
                 });
             }
 
-
-            Object.assign(
-                project,
-                updateData
-            );
-
+            Object.assign(project, updateData);
 
             await project.save();
 
-
-            const updatedProject =
-                await Project.findById(
-                    project._id
-                )
-                    .populate(
-                        'assignedCoordinator',
-                        'name email role status'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    );
-
+            const updatedProject = await populateProject(
+                Project.findById(project._id)
+            );
 
             return res.status(200).json({
                 success: true,
-                message:
-                    'Project updated successfully.',
-                project:
-                    updatedProject,
-                data:
-                    updatedProject,
+                message: 'Project updated successfully.',
+                project: updatedProject,
+                data: updatedProject,
             });
-
         } catch (error) {
-
             console.error(
                 '❌ Account Manager update project error:',
                 error
@@ -586,8 +720,7 @@ router.put(
 
             return res.status(500).json({
                 success: false,
-                message:
-                    'Failed to update the project.',
+                message: 'Failed to update the project.',
             });
         }
     }
@@ -605,28 +738,19 @@ router.delete(
     '/projects/:projectId',
     async (req, res) => {
         try {
-
-            const {
-                projectId,
-            } = req.params;
-
+            const { projectId } = req.params;
 
             if (!isValidObjectId(projectId)) {
                 return res.status(400).json({
                     success: false,
-                    message:
-                        'Invalid project ID.',
+                    message: 'Invalid project ID.',
                 });
             }
 
-
-            const project =
-                await Project.findOneAndDelete({
-                    _id: projectId,
-                    createdBy:
-                        req.user.mongoId,
-                });
-
+            const project = await Project.findOneAndDelete({
+                _id: projectId,
+                createdBy: req.user.mongoId,
+            });
 
             if (!project) {
                 return res.status(404).json({
@@ -636,25 +760,15 @@ router.delete(
                 });
             }
 
-
-            // --------------------------------------------------
-            // Optional:
-            // Delete related tasks/notifications here if
-            // the project lifecycle requires cascading cleanup.
-            // We intentionally do not delete them blindly
-            // to preserve existing project/task data.
-            // --------------------------------------------------
-
+            // Related tasks/notifications are intentionally not deleted
+            // blindly, to preserve existing project/task data.
 
             return res.status(200).json({
                 success: true,
-                message:
-                    'Project deleted successfully.',
+                message: 'Project deleted successfully.',
                 projectId,
             });
-
         } catch (error) {
-
             console.error(
                 '❌ Account Manager delete project error:',
                 error
@@ -662,8 +776,7 @@ router.delete(
 
             return res.status(500).json({
                 success: false,
-                message:
-                    'Failed to delete the project.',
+                message: 'Failed to delete the project.',
             });
         }
     }
@@ -678,37 +791,28 @@ router.get(
     '/projects/:projectId/status',
     async (req, res) => {
         try {
-
-            const {
-                projectId,
-            } = req.params;
-
+            const { projectId } = req.params;
 
             if (!isValidObjectId(projectId)) {
                 return res.status(400).json({
                     success: false,
-                    message:
-                        'Invalid project ID.',
+                    message: 'Invalid project ID.',
                 });
             }
 
-
-            const project =
-                await Project.findOne(
-                    {
-                        _id: projectId,
-                        createdBy:
-                            req.user.mongoId,
-                    },
-                    {
-                        status: 1,
-                        isDoneAll: 1,
-                        isPresentationApproved: 1,
-                        renderStatus: 1,
-                        deadline: 1,
-                    }
-                ).lean();
-
+            const project = await Project.findOne(
+                {
+                    _id: projectId,
+                    createdBy: req.user.mongoId,
+                },
+                {
+                    status: 1,
+                    isDoneAll: 1,
+                    isPresentationApproved: 1,
+                    renderStatus: 1,
+                    deadline: 1,
+                }
+            ).lean();
 
             if (!project) {
                 return res.status(404).json({
@@ -718,24 +822,16 @@ router.get(
                 });
             }
 
-
             return res.status(200).json({
                 success: true,
-                status:
-                    project.status,
-                isDoneAll:
-                    project.isDoneAll,
-                isPresentationApproved:
-                    project.isPresentationApproved,
-                renderStatus:
-                    project.renderStatus,
-                deadline:
-                    project.deadline,
+                status: project.status,
+                isDoneAll: project.isDoneAll,
+                isPresentationApproved: project.isPresentationApproved,
+                renderStatus: project.renderStatus,
+                deadline: project.deadline,
                 project,
             });
-
         } catch (error) {
-
             console.error(
                 '❌ Account Manager project status error:',
                 error
@@ -743,8 +839,7 @@ router.get(
 
             return res.status(500).json({
                 success: false,
-                message:
-                    'Failed to load project status.',
+                message: 'Failed to load project status.',
             });
         }
     }
@@ -759,64 +854,37 @@ router.get(
     '/dashboard',
     async (req, res) => {
         try {
+            const projects = await Project.find(
+                {
+                    createdBy: req.user.mongoId,
+                },
+                {
+                    status: 1,
+                    deadline: 1,
+                }
+            ).lean();
 
-            const projects =
-                await Project.find(
-                    {
-                        createdBy:
-                            req.user.mongoId,
-                    },
-                    {
-                        status: 1,
-                        deadline: 1,
-                    }
-                ).lean();
+            const now = new Date();
 
+            const isCompleted = (project) =>
+                ['completed', 'complete', 'done'].includes(project.status);
 
-            const now =
-                new Date();
+            const total = projects.length;
 
+            const completed = projects.filter(isCompleted).length;
 
-            const total =
-                projects.length;
+            const active = total - completed;
 
+            const withDeadline = projects.filter((project) =>
+                Boolean(project.deadline)
+            ).length;
 
-            const completed =
-                projects.filter(
-                    (project) =>
-                        project.status ===
-                        'completed'
-                ).length;
-
-
-            const active =
-                projects.filter(
-                    (project) =>
-                        project.status !==
-                        'completed'
-                ).length;
-
-
-            const withDeadline =
-                projects.filter(
-                    (project) =>
-                        Boolean(
-                            project.deadline
-                        )
-                ).length;
-
-
-            const overdue =
-                projects.filter(
-                    (project) =>
-                        project.deadline &&
-                        new Date(
-                            project.deadline
-                        ) < now &&
-                        project.status !==
-                            'completed'
-                ).length;
-
+            const overdue = projects.filter(
+                (project) =>
+                    project.deadline &&
+                    new Date(project.deadline) < now &&
+                    !isCompleted(project)
+            ).length;
 
             return res.status(200).json({
                 success: true,
@@ -830,9 +898,7 @@ router.get(
                     overdue,
                 },
             });
-
         } catch (error) {
-
             console.error(
                 '❌ Account Manager dashboard error:',
                 error
@@ -840,8 +906,7 @@ router.get(
 
             return res.status(500).json({
                 success: false,
-                message:
-                    'Failed to load dashboard data.',
+                message: 'Failed to load dashboard data.',
             });
         }
     }
