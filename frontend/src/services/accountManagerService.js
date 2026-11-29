@@ -1,41 +1,84 @@
-import { auth, storage } from '../firebase';
-import {
-    ref,
-    uploadBytesResumable,
-    getDownloadURL,
-    deleteObject
-} from 'firebase/storage';
-import { onAuthStateChanged } from 'firebase/auth';
+// frontend/src/services/accountManagerService.js
 
-const API_BASE_URL =
-    import.meta.env.VITE_API_URL || 'http://localhost:8080/api';
+import { auth } from '../firebase';
+
+import {
+    onAuthStateChanged
+} from 'firebase/auth';
+
+/* =========================================================
+   API Configuration
+========================================================= */
+
+const API_BASE_URL = (
+    import.meta.env.VITE_API_URL ||
+    'http://localhost:8080/api'
+).replace(/\/+$/, '');
+
+const ACCOUNT_MANAGER_BASE = '/account-manager';
 
 /* =========================================================
    Authentication
 ========================================================= */
 
+/**
+ * Get the currently authenticated Firebase user.
+ * Waits for Firebase to restore the session first.
+ */
 async function getAuthenticatedUser() {
-    if (auth.currentUser) return auth.currentUser;
+    if (typeof auth.authStateReady === 'function') {
+        await auth.authStateReady();
+
+        if (auth.currentUser) {
+            return auth.currentUser;
+        }
+
+        throw new Error('يجب تسجيل الدخول أولاً.');
+    }
+
+    if (auth.currentUser) {
+        return auth.currentUser;
+    }
 
     return new Promise((resolve, reject) => {
-        let unsubscribe = () => {};
+        let unsubscribe = null;
+
         unsubscribe = onAuthStateChanged(
             auth,
             (user) => {
-                unsubscribe();
-                if (user) resolve(user);
-                else reject(new Error('يجب تسجيل الدخول أولاً.'));
+                if (unsubscribe) {
+                    unsubscribe();
+                }
+
+                if (user) {
+                    resolve(user);
+                } else {
+                    reject(
+                        new Error('يجب تسجيل الدخول أولاً.')
+                    );
+                }
             },
             (error) => {
-                unsubscribe();
+                if (unsubscribe) {
+                    unsubscribe();
+                }
+
                 reject(error);
             }
         );
     });
 }
 
+/**
+ * Get a Firebase ID Token.
+ */
 async function getAuthToken(forceRefresh = false) {
     const currentUser = await getAuthenticatedUser();
+
+    if (!currentUser) {
+        throw new Error('المستخدم غير مسجل الدخول.');
+    }
+
     return currentUser.getIdToken(forceRefresh);
 }
 
@@ -43,102 +86,288 @@ async function getAuthToken(forceRefresh = false) {
    Backend Request
 ========================================================= */
 
-async function accountManagerRequest(endpoint, options = {}) {
+/**
+ * Unified authenticated API request.
+ */
+async function accountManagerRequest(
+    endpoint,
+    options = {}
+) {
+    if (!endpoint) {
+        throw new Error('عنوان الطلب غير محدد.');
+    }
+
+    if (!API_BASE_URL) {
+        throw new Error('رابط Backend API غير مضبوط.');
+    }
+
     const token = await getAuthToken();
+
     const headers = {
         Authorization: `Bearer ${token}`,
         ...(options.headers || {})
     };
 
-    if (options.body !== undefined && !(options.body instanceof FormData)) {
+    const isFormData =
+        typeof FormData !== 'undefined' &&
+        options.body instanceof FormData;
+
+    if (
+        options.body !== undefined &&
+        !isFormData &&
+        !headers['Content-Type']
+    ) {
         headers['Content-Type'] = 'application/json';
     }
 
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-        ...options,
-        headers
-    });
+    const normalizedEndpoint =
+        endpoint.startsWith('/')
+            ? endpoint
+            : `/${endpoint}`;
+
+    let response;
+
+    try {
+        response = await fetch(
+            `${API_BASE_URL}${normalizedEndpoint}`,
+            {
+                ...options,
+                headers
+            }
+        );
+    } catch (error) {
+        console.error('Backend Network Error:', error);
+
+        throw new Error(
+            'تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت وإعدادات Backend.'
+        );
+    }
 
     let data = null;
+
     try {
-        data = await response.json();
-    } catch {
-        data = null;
+        const responseText = await response.text();
+
+        if (responseText) {
+            try {
+                data = JSON.parse(responseText);
+            } catch {
+                data = {
+                    message: responseText
+                };
+            }
+        }
+    } catch (error) {
+        console.error('Backend Response Parsing Error:', error);
     }
 
     if (!response.ok) {
-        throw new Error(
+        const errorMessage =
             data?.message ||
             data?.error ||
-            `فشل الطلب (${response.status})`
-        );
+            `فشل الطلب (${response.status})`;
+
+        console.error('Backend API Error:', {
+            endpoint: normalizedEndpoint,
+            status: response.status,
+            response: data
+        });
+
+        const error = new Error(errorMessage);
+        error.status = response.status;
+        error.data = data;
+
+        throw error;
     }
 
     return data;
 }
 
 /* =========================================================
-   Upload Brief to Firebase Storage
-   The backend receives only the URL and file metadata.
+   Response Helpers
 ========================================================= */
 
-function sanitizeFileName(fileName = 'brief-file') {
-    return fileName
-        .normalize('NFKC')
-        .replace(/[^\w.\-() ]/g, '_')
-        .replace(/\s+/g, '_')
-        .slice(-160) || 'brief-file';
-}
-
-async function uploadBriefFile(file, onProgress = () => {}) {
-    if (!(file instanceof File)) {
-        throw new Error('اختار ملف Brief صالح من الجهاز.');
+/**
+ * Extract projects from different API response formats.
+ */
+function normalizeProjectsResponse(response) {
+    if (Array.isArray(response)) {
+        return response;
     }
 
-    const currentUser = await getAuthenticatedUser();
-    const safeName = sanitizeFileName(file.name);
-    const storagePath =
-        `briefs/${currentUser.uid}/${Date.now()}-${safeName}`;
-    const storageRef = ref(storage, storagePath);
+    if (Array.isArray(response?.projects)) {
+        return response.projects;
+    }
 
-    const uploadTask = uploadBytesResumable(storageRef, file, {
-        contentType: file.type || 'application/octet-stream',
-        customMetadata: {
-            originalFileName: file.name,
-            uploadedBy: currentUser.uid
-        }
-    });
+    if (Array.isArray(response?.data?.projects)) {
+        return response.data.projects;
+    }
 
-    await new Promise((resolve, reject) => {
-        uploadTask.on(
-            'state_changed',
-            (snapshot) => {
-                const percent = snapshot.totalBytes
-                    ? Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100)
-                    : 0;
-                onProgress(percent);
-            },
-            reject,
-            resolve
+    if (Array.isArray(response?.data)) {
+        return response.data;
+    }
+
+    if (Array.isArray(response?.results)) {
+        return response.results;
+    }
+
+    return [];
+}
+
+/**
+ * Extract a single project from different API response formats.
+ */
+function normalizeProjectResponse(response) {
+    return (
+        response?.project ||
+        response?.data?.project ||
+        response?.data ||
+        response
+    );
+}
+
+/* =========================================================
+   Upload Brief (through the Backend)
+
+   IMPORTANT:
+   The file is NOT uploaded to Firebase Storage from the browser.
+   It is sent to the backend, exactly like the Manager page does.
+   This avoids Firebase Storage CORS errors and does not require
+   the Firebase Blaze plan.
+
+   Required backend route:
+   POST /api/account-manager/projects/upload-brief
+   (multipart/form-data, field name: "file")
+   Response: { url, fileName?, mimeType?, size?, storagePath? }
+========================================================= */
+
+/**
+ * Upload a project Brief file to the backend.
+ *
+ * Returns:
+ * {
+ *   url,
+ *   fileName,
+ *   mimeType,
+ *   size,
+ *   storagePath
+ * }
+ */
+async function uploadBriefFile(
+    file,
+    onProgress = () => {}
+) {
+    if (
+        !file ||
+        typeof file !== 'object' ||
+        typeof file.name !== 'string'
+    ) {
+        throw new Error(
+            'اختار ملف Brief صالح من الجهاز.'
         );
+    }
+
+    const token = await getAuthToken();
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const uploadUrl =
+        `${API_BASE_URL}${ACCOUNT_MANAGER_BASE}/projects/upload-brief`;
+
+    // XMLHttpRequest is used so that real upload progress can be reported.
+    const result = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+
+        xhr.open('POST', uploadUrl);
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+        xhr.upload.onprogress = (event) => {
+            if (event.lengthComputable && event.total > 0) {
+                // Keep 100% for the moment the server confirms the upload.
+                const percent = Math.min(
+                    99,
+                    Math.round((event.loaded / event.total) * 100)
+                );
+
+                onProgress(percent);
+            }
+        };
+
+        xhr.onerror = () => {
+            reject(
+                new Error(
+                    'تعذر الاتصال بالخادم أثناء رفع الملف.'
+                )
+            );
+        };
+
+        xhr.ontimeout = () => {
+            reject(
+                new Error(
+                    'انتهت مهلة رفع الملف. حاول مرة أخرى.'
+                )
+            );
+        };
+
+        xhr.onload = () => {
+            let data = null;
+
+            try {
+                data = xhr.responseText
+                    ? JSON.parse(xhr.responseText)
+                    : null;
+            } catch {
+                data = null;
+            }
+
+            if (
+                xhr.status >= 200 &&
+                xhr.status < 300 &&
+                data?.url
+            ) {
+                resolve(data);
+                return;
+            }
+
+            const error = new Error(
+                data?.message ||
+                data?.error ||
+                `فشل رفع ملف Brief (HTTP ${xhr.status}).`
+            );
+
+            error.status = xhr.status;
+
+            reject(error);
+        };
+
+        xhr.send(formData);
     });
 
-    const url = await getDownloadURL(uploadTask.snapshot.ref);
     onProgress(100);
 
     return {
-        url,
-        fileName: file.name,
-        mimeType: file.type || 'application/octet-stream',
-        size: file.size,
-        storagePath
+        url: result.url,
+        fileName: result.fileName || file.name,
+        mimeType:
+            result.mimeType ||
+            file.type ||
+            'application/octet-stream',
+        size: result.size ?? file.size,
+        storagePath: result.storagePath || ''
     };
 }
 
-async function deleteUploadedBriefFile(storagePath) {
-    if (!storagePath) return;
-    await getAuthenticatedUser();
-    await deleteObject(ref(storage, storagePath));
+/* =========================================================
+   Delete Uploaded Brief File
+
+   Kept for backward compatibility with older page code.
+   Files are now stored by the backend, so there is nothing
+   to delete from the browser.
+========================================================= */
+
+async function deleteUploadedBriefFile() {
+    return;
 }
 
 /* =========================================================
@@ -146,12 +375,27 @@ async function deleteUploadedBriefFile(storagePath) {
 ========================================================= */
 
 async function getActiveCoordinators() {
-    const response = await accountManagerRequest('/account-manager/coordinators');
-    return Array.isArray(response?.coordinators)
-        ? response.coordinators
-        : Array.isArray(response?.data)
-            ? response.data
-            : [];
+    const response = await accountManagerRequest(
+        `${ACCOUNT_MANAGER_BASE}/coordinators`
+    );
+
+    if (Array.isArray(response?.coordinators)) {
+        return response.coordinators;
+    }
+
+    if (Array.isArray(response?.data?.coordinators)) {
+        return response.data.coordinators;
+    }
+
+    if (Array.isArray(response?.data)) {
+        return response.data;
+    }
+
+    if (Array.isArray(response)) {
+        return response;
+    }
+
+    return [];
 }
 
 /* =========================================================
@@ -159,8 +403,11 @@ async function getActiveCoordinators() {
 ========================================================= */
 
 async function getMyProjects() {
-    const response = await accountManagerRequest('/account-manager/projects');
-    return response?.projects || response?.data || response || [];
+    const response = await accountManagerRequest(
+        `${ACCOUNT_MANAGER_BASE}/projects`
+    );
+
+    return normalizeProjectsResponse(response);
 }
 
 /* =========================================================
@@ -168,9 +415,17 @@ async function getMyProjects() {
 ========================================================= */
 
 async function getMyProject(projectId) {
-    if (!projectId) throw new Error('معرف المشروع غير موجود.');
-    const response = await accountManagerRequest(`/account-manager/projects/${projectId}`);
-    return response?.project || response?.data || response;
+    if (!projectId) {
+        throw new Error(
+            'معرف المشروع غير موجود.'
+        );
+    }
+
+    const response = await accountManagerRequest(
+        `${ACCOUNT_MANAGER_BASE}/projects/${encodeURIComponent(projectId)}`
+    );
+
+    return normalizeProjectResponse(response);
 }
 
 /* =========================================================
@@ -181,6 +436,7 @@ async function createProject(projectData = {}) {
     const {
         projectName,
         assignedCoordinator,
+        coordinatorId,
         brief,
         briefName,
         briefFileUrl,
@@ -191,52 +447,178 @@ async function createProject(projectData = {}) {
         managerNotes,
         description,
         startDate,
-        deadline
+        deadline,
+        status
     } = projectData;
 
-    if (!projectName?.trim()) throw new Error('اسم المشروع مطلوب.');
-    if (!assignedCoordinator) throw new Error('اختار الـ Coordinator المسؤول عن المشروع.');
+    const selectedCoordinator =
+        assignedCoordinator ||
+        coordinatorId ||
+        '';
+
+    /* Validation */
+
+    if (
+        !projectName ||
+        !String(projectName).trim()
+    ) {
+        throw new Error(
+            'اسم المشروع مطلوب.'
+        );
+    }
+
+    if (!selectedCoordinator) {
+        throw new Error(
+            'اختار الـ Coordinator المسؤول عن المشروع.'
+        );
+    }
+
+    /*
+      The same value is sent under both names:
+      - assignedCoordinator (used by the Account Manager backend)
+      - coordinatorId       (used by the Manager backend)
+      so the project works with either backend implementation.
+
+      brief / briefName follow the Manager page behavior:
+      when a file is uploaded, brief holds the file URL.
+    */
+
+    const resolvedBrief =
+        brief ||
+        briefFileUrl ||
+        '';
+
+    const resolvedBriefName =
+        briefName ||
+        briefFileName ||
+        '';
 
     const payload = {
-        projectName: projectName.trim(),
-        assignedCoordinator,
-        brief: brief || '',
-        briefName: briefName || '',
+        projectName: String(projectName).trim(),
+
+        assignedCoordinator: selectedCoordinator,
+        coordinatorId: selectedCoordinator,
+
+        brief: resolvedBrief,
+        briefName: resolvedBriefName,
+
         briefFileUrl: briefFileUrl || '',
         briefFileName: briefFileName || '',
         briefFileMimeType: briefFileMimeType || '',
         briefFileSize: Number(briefFileSize) || 0,
         briefStoragePath: briefStoragePath || '',
+
         managerNotes: managerNotes || '',
         description: description || '',
+
         startDate: startDate || null,
-        deadline: deadline || null
+        deadline: deadline || null,
+
+        status: status || 'in-progress'
     };
 
-    const response = await accountManagerRequest('/account-manager/projects', {
-        method: 'POST',
-        body: JSON.stringify(payload)
-    });
+    console.log(
+        'Creating Account Manager Project:',
+        {
+            projectName: payload.projectName,
+            assignedCoordinator: payload.assignedCoordinator,
+            hasBriefFile: Boolean(payload.briefFileUrl),
+            startDate: payload.startDate,
+            deadline: payload.deadline
+        }
+    );
 
-    return response?.project || response?.data || response;
+    const response = await accountManagerRequest(
+        `${ACCOUNT_MANAGER_BASE}/projects`,
+        {
+            method: 'POST',
+            body: JSON.stringify(payload)
+        }
+    );
+
+    const project = normalizeProjectResponse(response);
+
+    console.log(
+        'Project Created Successfully:',
+        project
+    );
+
+    return project;
+}
+
+/* =========================================================
+   Create Project With Brief File (upload + create in one call)
+
+   Usage in the page:
+
+   await createProjectWithBrief({
+       projectName,
+       assignedCoordinator,
+       description,
+       startDate,
+       deadline,
+       managerNotes,
+       briefFile,            // File | null
+       onProgress            // (percent) => void
+   });
+========================================================= */
+
+async function createProjectWithBrief(projectData = {}) {
+    const {
+        briefFile,
+        onProgress,
+        ...rest
+    } = projectData;
+
+    let upload = null;
+
+    if (briefFile) {
+        upload = await uploadBriefFile(
+            briefFile,
+            typeof onProgress === 'function'
+                ? onProgress
+                : () => {}
+        );
+    }
+
+    return createProject({
+        ...rest,
+
+        // نص الـ Brief المكتوب له الأولوية، وإلا يستخدم createProject رابط الملف
+        brief: rest.brief || '',
+        briefName: upload?.fileName || rest.briefName || '',
+
+        briefFileUrl: upload?.url || '',
+        briefFileName: upload?.fileName || '',
+        briefFileMimeType: upload?.mimeType || '',
+        briefFileSize: upload?.size || 0,
+        briefStoragePath: upload?.storagePath || ''
+    });
 }
 
 /* =========================================================
    Update My Project
 ========================================================= */
 
-async function updateMyProject(projectId, projectData = {}) {
-    if (!projectId) throw new Error('معرف المشروع غير موجود.');
+async function updateMyProject(
+    projectId,
+    projectData = {}
+) {
+    if (!projectId) {
+        throw new Error(
+            'معرف المشروع غير موجود.'
+        );
+    }
 
     const response = await accountManagerRequest(
-        `/account-manager/projects/${projectId}`,
+        `${ACCOUNT_MANAGER_BASE}/projects/${encodeURIComponent(projectId)}`,
         {
             method: 'PUT',
             body: JSON.stringify(projectData)
         }
     );
 
-    return response?.project || response?.data || response;
+    return normalizeProjectResponse(response);
 }
 
 /* =========================================================
@@ -244,10 +626,18 @@ async function updateMyProject(projectId, projectData = {}) {
 ========================================================= */
 
 async function deleteMyProject(projectId) {
-    if (!projectId) throw new Error('معرف المشروع غير موجود.');
-    return accountManagerRequest(`/account-manager/projects/${projectId}`, {
-        method: 'DELETE'
-    });
+    if (!projectId) {
+        throw new Error(
+            'معرف المشروع غير موجود.'
+        );
+    }
+
+    return accountManagerRequest(
+        `${ACCOUNT_MANAGER_BASE}/projects/${encodeURIComponent(projectId)}`,
+        {
+            method: 'DELETE'
+        }
+    );
 }
 
 /* =========================================================
@@ -256,56 +646,115 @@ async function deleteMyProject(projectId) {
 
 async function getMyProjectStatus(projectId) {
     const project = await getMyProject(projectId);
+
     return {
-        status: project?.status || 'in-progress',
-        isDoneAll: Boolean(project?.isDoneAll),
-        isPresentationApproved: Boolean(project?.isPresentationApproved),
-        renderStatus: project?.renderStatus || ''
+        status:
+            project?.status || 'in-progress',
+
+        isDoneAll:
+            Boolean(project?.isDoneAll),
+
+        isPresentationApproved:
+            Boolean(project?.isPresentationApproved),
+
+        renderStatus:
+            project?.renderStatus || ''
     };
 }
 
 /* =========================================================
-   Dashboard
+   Account Manager Dashboard
 ========================================================= */
+
+function isCompletedStatus(status) {
+    return [
+        'completed',
+        'complete',
+        'done'
+    ].includes(status);
+}
 
 async function getAccountManagerDashboardData() {
     const projects = await getMyProjects();
-    const safeProjects = Array.isArray(projects) ? projects : [];
+
+    const safeProjects = Array.isArray(projects)
+        ? projects
+        : [];
 
     return {
         projects: safeProjects,
+
         statistics: {
-            totalProjects: safeProjects.length,
-            completedProjects: safeProjects.filter((p) => p?.status === 'completed').length,
-            activeProjects: safeProjects.filter((p) => p?.status !== 'completed').length,
-            projectsWithDeadline: safeProjects.filter((p) => Boolean(p?.deadline)).length
+            totalProjects:
+                safeProjects.length,
+
+            completedProjects:
+                safeProjects.filter(
+                    (project) =>
+                        isCompletedStatus(project?.status)
+                ).length,
+
+            activeProjects:
+                safeProjects.filter(
+                    (project) =>
+                        !isCompletedStatus(project?.status)
+                ).length,
+
+            projectsWithDeadline:
+                safeProjects.filter(
+                    (project) =>
+                        Boolean(project?.deadline)
+                ).length
         }
     };
 }
 
+/* =========================================================
+   Named Exports
+========================================================= */
+
 export {
     accountManagerRequest,
+
     uploadBriefFile,
     deleteUploadedBriefFile,
+
     getActiveCoordinators,
+
     getMyProjects,
     getMyProject,
+
     createProject,
+    createProjectWithBrief,
     updateMyProject,
     deleteMyProject,
+
     getMyProjectStatus,
+
     getAccountManagerDashboardData
 };
 
+/* =========================================================
+   Default Export
+========================================================= */
+
 export default {
+    accountManagerRequest,
+
+    uploadBriefFile,
+    deleteUploadedBriefFile,
+
     getActiveCoordinators,
+
     getMyProjects,
     getMyProject,
+
     createProject,
+    createProjectWithBrief,
     updateMyProject,
     deleteMyProject,
+
     getMyProjectStatus,
-    getAccountManagerDashboardData,
-    uploadBriefFile,
-    deleteUploadedBriefFile
+
+    getAccountManagerDashboardData
 };

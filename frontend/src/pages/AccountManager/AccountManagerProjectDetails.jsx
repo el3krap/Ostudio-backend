@@ -1,3 +1,5 @@
+// frontend/src/pages/AccountManager/AccountManagerProjectDetails.jsx
+
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -6,6 +8,7 @@ import NotificationBell from '../../components/shared/NotificationBell';
 import Loading from '../../components/shared/Loading';
 
 import {
+    getActiveCoordinators,
     getMyProject,
     updateMyProject
 } from '../../services/accountManagerService';
@@ -15,12 +18,40 @@ import {
     logoutUser
 } from '../../services/authService';
 
+import {
+    formatDate,
+    formatDateForInput,
+    getBriefInfo,
+    getCheckpointStats,
+    getCoordinatorName,
+    getDesignerName,
+    getPresenterName,
+    getStatusClass,
+    getStatusLabel,
+    isCheckpointDone,
+    isCompletedStatus,
+    isUrl
+} from '../../utils/accountManagerHelpers';
+
+function buildFormFromProject(project) {
+    return {
+        projectName: project?.projectName || '',
+        // نعرض النص فقط في خانة الـ Brief (وليس رابط الملف)
+        brief: getBriefInfo(project).text,
+        description: project?.description || '',
+        startDate: formatDateForInput(project?.startDate),
+        deadline: formatDateForInput(project?.deadline),
+        managerNotes: project?.managerNotes || ''
+    };
+}
+
 const AccountManagerProjectDetails = () => {
     const navigate = useNavigate();
     const { projectId } = useParams();
 
     const [user, setUser] = useState(null);
     const [project, setProject] = useState(null);
+    const [coordinators, setCoordinators] = useState([]);
 
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -30,14 +61,7 @@ const AccountManagerProjectDetails = () => {
 
     const [isEditing, setIsEditing] = useState(false);
 
-    const [formData, setFormData] = useState({
-        projectName: '',
-        brief: '',
-        description: '',
-        startDate: '',
-        deadline: '',
-        managerNotes: ''
-    });
+    const [formData, setFormData] = useState(buildFormFromProject(null));
 
     /* =========================================================
        Current User
@@ -46,12 +70,7 @@ const AccountManagerProjectDetails = () => {
     useEffect(() => {
         const currentUser = getCurrentUser();
 
-        if (!currentUser) {
-            navigate('/login', { replace: true });
-            return;
-        }
-
-        if (currentUser.role !== 'account_manager') {
+        if (!currentUser || currentUser.role !== 'account_manager') {
             navigate('/login', { replace: true });
             return;
         }
@@ -77,52 +96,31 @@ const AccountManagerProjectDetails = () => {
             const data = await getMyProject(projectId);
 
             if (!data) {
-                throw new Error(
-                    'لم يتم العثور على المشروع.'
-                );
+                throw new Error('لم يتم العثور على المشروع.');
             }
 
             setProject(data);
+            setFormData(buildFormFromProject(data));
 
-            setFormData({
-                projectName:
-                    data.projectName || '',
-
-                brief:
-                    data.brief ||
-                    data.briefName ||
-                    '',
-
-                description:
-                    data.description || '',
-
-                startDate:
-                    formatDateForInput(
-                        data.startDate
-                    ),
-
-                deadline:
-                    formatDateForInput(
-                        data.deadline
-                    ),
-
-                managerNotes:
-                    data.managerNotes || ''
-            });
+            // لعرض اسم الـ Coordinator لو رجع الـ backend الـ ID فقط
+            getActiveCoordinators()
+                .then((list) =>
+                    setCoordinators(Array.isArray(list) ? list : [])
+                )
+                .catch(() => setCoordinators([]));
         } catch (err) {
-            console.error(
-                '❌ Account Manager Project Error:',
-                err
-            );
+            console.error('Account Manager Project Error:', err);
 
-            setError(
-                err?.message ||
-                'حدث خطأ أثناء تحميل المشروع.'
-            );
+            if (err?.status === 401 || err?.status === 403) {
+                navigate('/login', { replace: true });
+                return;
+            }
+
+            setError(err?.message || 'حدث خطأ أثناء تحميل المشروع.');
         } finally {
             setLoading(false);
         }
-    }, [projectId]);
+    }, [projectId, navigate]);
 
     useEffect(() => {
         if (user && projectId) {
@@ -131,89 +129,17 @@ const AccountManagerProjectDetails = () => {
     }, [user, projectId, loadProject]);
 
     /* =========================================================
-       Helpers
-    ========================================================= */
-
-    function formatDateForInput(dateValue) {
-        if (!dateValue) {
-            return '';
-        }
-
-        const date = new Date(dateValue);
-
-        if (Number.isNaN(date.getTime())) {
-            return '';
-        }
-
-        const year = date.getFullYear();
-
-        const month = String(
-            date.getMonth() + 1
-        ).padStart(2, '0');
-
-        const day = String(
-            date.getDate()
-        ).padStart(2, '0');
-
-        return `${year}-${month}-${day}`;
-    }
-
-    const formatDate = (dateValue) => {
-        if (!dateValue) {
-            return 'غير محدد';
-        }
-
-        const date = new Date(dateValue);
-
-        if (Number.isNaN(date.getTime())) {
-            return 'غير محدد';
-        }
-
-        return date.toLocaleDateString(
-            'ar-EG',
-            {
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric'
-            }
-        );
-    };
-
-    const getStatusLabel = (status) => {
-        if (status === 'completed') {
-            return 'مكتمل';
-        }
-
-        return 'قيد التنفيذ';
-    };
-
-    const getStatusClass = (status) => {
-        if (status === 'completed') {
-            return 'completed';
-        }
-
-        return 'in-progress';
-    };
-
-    /* =========================================================
        Form
     ========================================================= */
 
     const handleInputChange = (event) => {
-        const {
-            name,
-            value
-        } = event.target;
+        const { name, value } = event.target;
 
         setFormData((current) => ({
             ...current,
             [name]: value
         }));
     };
-
-    /* =========================================================
-       Edit
-    ========================================================= */
 
     const handleStartEditing = () => {
         setSuccess('');
@@ -222,35 +148,9 @@ const AccountManagerProjectDetails = () => {
     };
 
     const handleCancelEditing = () => {
-        if (!project) {
-            return;
+        if (project) {
+            setFormData(buildFormFromProject(project));
         }
-
-        setFormData({
-            projectName:
-                project.projectName || '',
-
-            brief:
-                project.brief ||
-                project.briefName ||
-                '',
-
-            description:
-                project.description || '',
-
-            startDate:
-                formatDateForInput(
-                    project.startDate
-                ),
-
-            deadline:
-                formatDateForInput(
-                    project.deadline
-                ),
-
-            managerNotes:
-                project.managerNotes || ''
-        });
 
         setIsEditing(false);
         setError('');
@@ -263,15 +163,10 @@ const AccountManagerProjectDetails = () => {
     const handleSave = async (event) => {
         event.preventDefault();
 
-        if (!projectId) {
-            return;
-        }
+        if (!projectId) return;
 
         if (!formData.projectName.trim()) {
-            setError(
-                'اسم المشروع مطلوب.'
-            );
-
+            setError('اسم المشروع مطلوب.');
             return;
         }
 
@@ -280,165 +175,97 @@ const AccountManagerProjectDetails = () => {
             setError('');
             setSuccess('');
 
-            const updatedProject =
-                await updateMyProject(
-                    projectId,
-                    {
-                        projectName:
-                            formData.projectName.trim(),
+            const briefInfo = getBriefInfo(project);
 
-                        brief:
-                            formData.brief.trim(),
+            // لو لم يكتب المستخدم نصًا وكان الرابط محفوظًا داخل brief، نحافظ عليه
+            const briefValue =
+                formData.brief.trim() ||
+                (isUrl(project?.brief) ? project.brief : '');
 
-                        description:
-                            formData.description.trim(),
+            const payload = {
+                projectName: formData.projectName.trim(),
+                brief: briefValue,
+                description: formData.description.trim(),
+                startDate: formData.startDate || null,
+                deadline: formData.deadline || null,
+                managerNotes: formData.managerNotes.trim()
+            };
 
-                        startDate:
-                            formData.startDate ||
-                            null,
+            // الحفاظ على بيانات الملف المرفق حتى لا تضيع عند التعديل
+            if (briefInfo.url) {
+                payload.briefFileUrl = briefInfo.url;
+                payload.briefFileName = briefInfo.fileName;
+            }
 
-                        deadline:
-                            formData.deadline ||
-                            null,
+            const updatedProject = await updateMyProject(projectId, payload);
 
-                        managerNotes:
-                            formData.managerNotes.trim()
-                    }
-                );
-
-            const newProject =
-                updatedProject || {
-                    ...project,
-                    ...formData
-                };
+            const newProject = updatedProject || {
+                ...project,
+                ...payload
+            };
 
             setProject(newProject);
-
-            setFormData({
-                projectName:
-                    newProject.projectName || '',
-
-                brief:
-                    newProject.brief ||
-                    newProject.briefName ||
-                    '',
-
-                description:
-                    newProject.description ||
-                    '',
-
-                startDate:
-                    formatDateForInput(
-                        newProject.startDate
-                    ),
-
-                deadline:
-                    formatDateForInput(
-                        newProject.deadline
-                    ),
-
-                managerNotes:
-                    newProject.managerNotes ||
-                    ''
-            });
-
+            setFormData(buildFormFromProject(newProject));
             setIsEditing(false);
 
-            setSuccess(
-                'تم تحديث بيانات المشروع بنجاح.'
-            );
+            setSuccess('تم تحديث بيانات المشروع بنجاح.');
         } catch (err) {
-            console.error(
-                '❌ Update Project Error:',
-                err
-            );
+            console.error('Update Project Error:', err);
 
-            setError(
-                err?.message ||
-                'حدث خطأ أثناء تحديث المشروع.'
-            );
+            setError(err?.message || 'حدث خطأ أثناء تحديث المشروع.');
         } finally {
             setSaving(false);
         }
     };
 
     /* =========================================================
-       Logout
+       Navigation
     ========================================================= */
 
     const handleLogout = async () => {
         try {
             await logoutUser();
-        } catch (error) {
-            console.error(
-                '❌ Logout Error:',
-                error
-            );
+        } catch (err) {
+            console.error('Logout Error:', err);
         } finally {
-            navigate('/login', {
-                replace: true
-            });
+            navigate('/login', { replace: true });
         }
     };
 
-    /* =========================================================
-       Back
-    ========================================================= */
-
     const handleBack = () => {
-        navigate(
-            '/account-manager/dashboard'
-        );
+        navigate('/account-manager/dashboard');
     };
 
     /* =========================================================
-       Loading
+       Loading / Not Found
     ========================================================= */
 
     if (!user || loading) {
         return (
-            <Loading
-                fullScreen
-                message="جاري تحميل تفاصيل المشروع..."
-            />
+            <Loading fullScreen message="جاري تحميل تفاصيل المشروع..." />
         );
     }
-
-    /* =========================================================
-       Project Not Found
-    ========================================================= */
 
     if (!project) {
         return (
             <div className="project-details-page">
 
-                <Navbar
-                    user={user}
-                    onLogout={handleLogout}
-                />
+                <Navbar user={user} onLogout={handleLogout} />
 
                 <main className="not-found-container">
 
                     <div className="not-found-card">
 
-                        <div className="not-found-icon">
-                            📁
-                        </div>
+                        <div className="not-found-icon">📁</div>
 
-                        <h2>
-                            المشروع غير موجود
-                        </h2>
+                        <h2>المشروع غير موجود</h2>
 
                         <p>
-                            لم نتمكن من العثور على
-                            المشروع المطلوب أو ليس لديك
-                            صلاحية الوصول إليه.
+                            لم نتمكن من العثور على المشروع المطلوب أو ليس
+                            لديك صلاحية الوصول إليه.
                         </p>
 
-                        <button
-                            type="button"
-                            onClick={handleBack}
-                        >
+                        <button type="button" onClick={handleBack}>
                             العودة إلى المشاريع
                         </button>
 
@@ -446,23 +273,39 @@ const AccountManagerProjectDetails = () => {
 
                 </main>
 
+                <style>{`
+                    .project-details-page { min-height: 100vh; background: #f7f7f8; direction: rtl; }
+                    .not-found-container { min-height: calc(100vh - 70px); display: flex; align-items: center; justify-content: center; padding: 30px; }
+                    .not-found-card { width: min(480px, 100%); padding: 35px; border: 1px solid #e5e7eb; border-radius: 15px; background: #fff; text-align: center; }
+                    .not-found-icon { font-size: 42px; margin-bottom: 15px; }
+                    .not-found-card h2 { margin: 0 0 9px; font-size: 21px; }
+                    .not-found-card p { margin: 0 0 22px; color: #6b7280; font-size: 12px; line-height: 1.7; }
+                    .not-found-card button { min-height: 40px; padding: 0 18px; border: none; border-radius: 8px; background: #111827; color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; }
+                `}</style>
+
             </div>
         );
     }
 
+    /* =========================================================
+       Derived
+    ========================================================= */
+
+    const briefInfo = getBriefInfo(project);
+    const checkpointStats = getCheckpointStats(project);
+    const checkpoints = Array.isArray(project.checkpoints)
+        ? project.checkpoints
+        : [];
+    const completed = isCompletedStatus(project.status);
+
     return (
         <div className="project-details-page">
 
-            <Navbar
-                user={user}
-                onLogout={handleLogout}
-            />
+            <Navbar user={user} onLogout={handleLogout} />
 
             <main className="project-details-content">
 
-                {/* =================================================
-                    Top Bar
-                ================================================= */}
+                {/* Top Bar */}
 
                 <div className="top-bar">
 
@@ -475,31 +318,24 @@ const AccountManagerProjectDetails = () => {
                         العودة للمشاريع
                     </button>
 
-                    <NotificationBell
-                        user={user}
-                    />
+                    <NotificationBell user={user} />
 
                 </div>
 
-                {/* =================================================
-                    Header
-                ================================================= */}
+                {/* Header */}
 
                 <section className="project-header">
 
                     <div className="project-header-main">
 
-                        <div className="project-icon">
-                            📁
-                        </div>
+                        <div className="project-icon">📁</div>
 
                         <div>
 
                             <div className="project-title-row">
 
                                 <h1>
-                                    {project.projectName ||
-                                        'مشروع بدون اسم'}
+                                    {project.projectName || 'مشروع بدون اسم'}
                                 </h1>
 
                                 <span
@@ -507,16 +343,12 @@ const AccountManagerProjectDetails = () => {
                                         project.status
                                     )}`}
                                 >
-                                    {getStatusLabel(
-                                        project.status
-                                    )}
+                                    {getStatusLabel(project.status)}
                                 </span>
 
                             </div>
 
-                            <p>
-                                تم إنشاء المشروع بواسطة حسابك
-                            </p>
+                            <p>تم إنشاء المشروع بواسطة حسابك</p>
 
                         </div>
 
@@ -533,198 +365,122 @@ const AccountManagerProjectDetails = () => {
 
                 </section>
 
-                {/* =================================================
-                    Messages
-                ================================================= */}
+                {/* Messages */}
 
                 {error && (
                     <div className="message error-message">
-
                         <span>⚠️</span>
-
                         <span>{error}</span>
-
-                        <button
-                            type="button"
-                            onClick={() =>
-                                setError('')
-                            }
-                        >
+                        <button type="button" onClick={() => setError('')}>
                             ×
                         </button>
-
                     </div>
                 )}
 
                 {success && (
                     <div className="message success-message">
-
                         <span>✓</span>
-
                         <span>{success}</span>
-
-                        <button
-                            type="button"
-                            onClick={() =>
-                                setSuccess('')
-                            }
-                        >
+                        <button type="button" onClick={() => setSuccess('')}>
                             ×
                         </button>
-
                     </div>
                 )}
 
-                {/* =================================================
-                    Main Content
-                ================================================= */}
+                {/* Main */}
 
                 <div className="details-grid">
 
-                    {/* =================================================
-                        Project Information
-                    ================================================= */}
+                    {/* Project Information */}
 
                     <section className="details-card main-card">
 
                         <div className="card-header">
-
                             <div>
-                                <span>
-                                    PROJECT INFORMATION
-                                </span>
-
-                                <h2>
-                                    بيانات المشروع
-                                </h2>
+                                <span>PROJECT INFORMATION</span>
+                                <h2>بيانات المشروع</h2>
                             </div>
-
                         </div>
 
                         {isEditing ? (
 
-                            <form
-                                className="edit-form"
-                                onSubmit={handleSave}
-                            >
+                            <form className="edit-form" onSubmit={handleSave}>
 
                                 <div className="form-group">
-
-                                    <label>
-                                        اسم المشروع *
-                                    </label>
-
+                                    <label>اسم المشروع *</label>
                                     <input
                                         type="text"
                                         name="projectName"
-                                        value={
-                                            formData.projectName
-                                        }
-                                        onChange={
-                                            handleInputChange
-                                        }
+                                        value={formData.projectName}
+                                        onChange={handleInputChange}
                                         required
+                                        disabled={saving}
                                     />
-
                                 </div>
 
                                 <div className="form-group">
-
-                                    <label>
-                                        Brief
-                                    </label>
-
+                                    <label>Brief</label>
                                     <input
                                         type="text"
                                         name="brief"
-                                        value={
-                                            formData.brief
-                                        }
-                                        onChange={
-                                            handleInputChange
-                                        }
+                                        value={formData.brief}
+                                        onChange={handleInputChange}
+                                        placeholder="اسم / وصف الـ Brief"
+                                        disabled={saving}
                                     />
-
+                                    {briefInfo.url && (
+                                        <small className="hint">
+                                            الملف المرفق محفوظ ولن يتأثر بالتعديل.
+                                        </small>
+                                    )}
                                 </div>
 
                                 <div className="form-group">
-
-                                    <label>
-                                        وصف المشروع
-                                    </label>
-
+                                    <label>وصف المشروع</label>
                                     <textarea
                                         name="description"
-                                        value={
-                                            formData.description
-                                        }
-                                        onChange={
-                                            handleInputChange
-                                        }
+                                        value={formData.description}
+                                        onChange={handleInputChange}
                                         rows="6"
+                                        disabled={saving}
                                     />
-
                                 </div>
 
                                 <div className="date-grid">
 
                                     <div className="form-group">
-
-                                        <label>
-                                            تاريخ البداية
-                                        </label>
-
+                                        <label>تاريخ البداية</label>
                                         <input
                                             type="date"
                                             name="startDate"
-                                            value={
-                                                formData.startDate
-                                            }
-                                            onChange={
-                                                handleInputChange
-                                            }
+                                            value={formData.startDate}
+                                            onChange={handleInputChange}
+                                            disabled={saving}
                                         />
-
                                     </div>
 
                                     <div className="form-group">
-
-                                        <label>
-                                            موعد التسليم
-                                        </label>
-
+                                        <label>موعد التسليم</label>
                                         <input
                                             type="date"
                                             name="deadline"
-                                            value={
-                                                formData.deadline
-                                            }
-                                            onChange={
-                                                handleInputChange
-                                            }
+                                            value={formData.deadline}
+                                            onChange={handleInputChange}
+                                            disabled={saving}
                                         />
-
                                     </div>
 
                                 </div>
 
                                 <div className="form-group">
-
-                                    <label>
-                                        ملاحظات المدير
-                                    </label>
-
+                                    <label>ملاحظات المدير</label>
                                     <textarea
                                         name="managerNotes"
-                                        value={
-                                            formData.managerNotes
-                                        }
-                                        onChange={
-                                            handleInputChange
-                                        }
+                                        value={formData.managerNotes}
+                                        onChange={handleInputChange}
                                         rows="5"
+                                        disabled={saving}
                                     />
-
                                 </div>
 
                                 <div className="form-actions">
@@ -732,9 +488,7 @@ const AccountManagerProjectDetails = () => {
                                     <button
                                         type="button"
                                         className="cancel-button"
-                                        onClick={
-                                            handleCancelEditing
-                                        }
+                                        onClick={handleCancelEditing}
                                         disabled={saving}
                                     >
                                         إلغاء
@@ -759,122 +513,84 @@ const AccountManagerProjectDetails = () => {
                             <div className="information-content">
 
                                 <div className="info-item full">
-
-                                    <span>
-                                        اسم المشروع
-                                    </span>
-
+                                    <span>اسم المشروع</span>
                                     <strong>
-                                        {project.projectName ||
-                                            'غير محدد'}
+                                        {project.projectName || 'غير محدد'}
                                     </strong>
-
                                 </div>
 
                                 <div className="info-item">
-
-                                    <span>
-                                        Brief
-                                    </span>
-
+                                    <span>Brief</span>
                                     <strong>
-                                        {project.brief ||
-                                            project.briefName ||
-                                            'غير محدد'}
+                                        {briefInfo.text ||
+                                            (briefInfo.url
+                                                ? 'ملف مرفق'
+                                                : 'غير محدد')}
                                     </strong>
-
                                 </div>
 
                                 <div className="info-item">
                                     <span>Coordinator المسؤول</span>
                                     <strong>
-                                        {project.assignedCoordinator?.name ||
-                                            project.assignedCoordinator?.email ||
-                                            'غير محدد'}
+                                        {getCoordinatorName(
+                                            project,
+                                            coordinators
+                                        )}
                                     </strong>
                                 </div>
 
                                 <div className="info-item">
-
-                                    <span>
-                                        الحالة
-                                    </span>
-
+                                    <span>الحالة</span>
                                     <strong>
-                                        {getStatusLabel(
-                                            project.status
-                                        )}
+                                        {getStatusLabel(project.status)}
                                     </strong>
-
                                 </div>
 
                                 <div className="info-item">
-
-                                    <span>
-                                        تاريخ البداية
-                                    </span>
-
+                                    <span>تاريخ البداية</span>
                                     <strong>
-                                        {formatDate(
-                                            project.startDate
-                                        )}
+                                        {formatDate(project.startDate, 'long')}
                                     </strong>
-
                                 </div>
 
                                 <div className="info-item">
-
-                                    <span>
-                                        موعد التسليم
-                                    </span>
-
+                                    <span>موعد التسليم</span>
                                     <strong>
-                                        {formatDate(
-                                            project.deadline
-                                        )}
+                                        {formatDate(project.deadline, 'long')}
                                     </strong>
-
                                 </div>
 
                                 <div className="info-item full">
-
-                                    <span>
-                                        وصف المشروع
-                                    </span>
-
+                                    <span>وصف المشروع</span>
                                     <p>
                                         {project.description ||
                                             'لا يوجد وصف للمشروع.'}
                                     </p>
-
                                 </div>
 
-                                {project.briefFileUrl && (
-                                    <div className="info-item full brief-attachment-item">
+                                {briefInfo.url && (
+                                    <div className="info-item full">
                                         <span>ملف الـ Brief المرفق</span>
                                         <a
-                                            href={project.briefFileUrl}
+                                            href={briefInfo.url}
                                             target="_blank"
                                             rel="noopener noreferrer"
                                             className="brief-attachment-link"
                                         >
-                                            📎 {project.briefFileName || 'فتح ملف الـ Brief'}
+                                            📎{' '}
+                                            {briefInfo.fileName ||
+                                                'فتح ملف الـ Brief'}
                                             <span>فتح / تحميل الملف ↗</span>
                                         </a>
                                     </div>
                                 )}
 
                                 <div className="info-item full">
-
-                                    <span>
-                                        ملاحظات المدير
-                                    </span>
-
+                                    <span>ملاحظات المدير</span>
                                     <p>
                                         {project.managerNotes ||
                                             'لا توجد ملاحظات.'}
                                     </p>
-
                                 </div>
 
                             </div>
@@ -883,26 +599,17 @@ const AccountManagerProjectDetails = () => {
 
                     </section>
 
-                    {/* =================================================
-                        Project Status
-                    ================================================= */}
+                    {/* Sidebar */}
 
                     <aside className="side-column">
 
                         <section className="details-card">
 
                             <div className="card-header">
-
                                 <div>
-                                    <span>
-                                        STATUS
-                                    </span>
-
-                                    <h2>
-                                        حالة المشروع
-                                    </h2>
+                                    <span>STATUS</span>
+                                    <h2>حالة المشروع</h2>
                                 </div>
-
                             </div>
 
                             <div className="status-display">
@@ -912,21 +619,13 @@ const AccountManagerProjectDetails = () => {
                                         project.status
                                     )}`}
                                 >
-                                    {project.status ===
-                                    'completed'
-                                        ? '✓'
-                                        : '↻'}
+                                    {completed ? '✓' : '↻'}
                                 </div>
 
-                                <h3>
-                                    {getStatusLabel(
-                                        project.status
-                                    )}
-                                </h3>
+                                <h3>{getStatusLabel(project.status)}</h3>
 
                                 <p>
-                                    {project.status ===
-                                    'completed'
+                                    {completed
                                         ? 'تم الانتهاء من المشروع.'
                                         : 'المشروع ما زال قيد التنفيذ.'}
                                 </p>
@@ -935,66 +634,37 @@ const AccountManagerProjectDetails = () => {
 
                         </section>
 
-                        {/* =================================================
-                            Team / Assignment Information
-                        ================================================= */}
-
                         <section className="details-card">
 
                             <div className="card-header">
-
                                 <div>
-                                    <span>
-                                        ASSIGNMENTS
-                                    </span>
-
-                                    <h2>
-                                        فريق المشروع
-                                    </h2>
+                                    <span>ASSIGNMENTS</span>
+                                    <h2>فريق المشروع</h2>
                                 </div>
-
                             </div>
 
                             <div className="assignment-info">
 
                                 <div className="assignment-row">
-
-                                    <div className="assignment-icon">
-                                        🎨
-                                    </div>
-
+                                    <div className="assignment-icon">🎨</div>
                                     <div>
-                                        <span>
-                                            Designer
-                                        </span>
-
+                                        <span>Designer</span>
                                         <strong>
-                                            {project.assignedDesignerName ||
-                                                project.assignedDesigner?.name ||
+                                            {getDesignerName(project) ||
                                                 'لم يتم التعيين بعد'}
                                         </strong>
                                     </div>
-
                                 </div>
 
                                 <div className="assignment-row">
-
-                                    <div className="assignment-icon">
-                                        🖼️
-                                    </div>
-
+                                    <div className="assignment-icon">🖼️</div>
                                     <div>
-                                        <span>
-                                            Presentation Designer
-                                        </span>
-
+                                        <span>Presentation Designer</span>
                                         <strong>
-                                            {project.assignedPresenterName ||
-                                                project.assignedPresenter?.name ||
+                                            {getPresenterName(project) ||
                                                 'لم يتم التعيين بعد'}
                                         </strong>
                                     </div>
-
                                 </div>
 
                             </div>
@@ -1009,64 +679,38 @@ const AccountManagerProjectDetails = () => {
 
                 </div>
 
-                {/* =================================================
-                    Checkpoints
-                ================================================= */}
+                {/* Checkpoints */}
 
                 <section className="details-card checkpoints-card">
 
                     <div className="card-header">
 
                         <div>
-                            <span>
-                                PROJECT PROGRESS
-                            </span>
-
-                            <h2>
-                                مراحل المشروع
-                            </h2>
+                            <span>PROJECT PROGRESS</span>
+                            <h2>مراحل المشروع</h2>
                         </div>
 
                         <div className="checkpoint-count">
-                            {Array.isArray(
-                                project.checkpoints
-                            )
-                                ? project.checkpoints.filter(
-                                      (item) =>
-                                          item?.isCompleted
-                                  ).length
-                                : 0}
-
-                            {' / '}
-
-                            {Array.isArray(
-                                project.checkpoints
-                            )
-                                ? project.checkpoints.length
-                                : 0}
+                            {checkpointStats.done} / {checkpointStats.total}
                         </div>
 
                     </div>
 
-                    {!Array.isArray(
-                        project.checkpoints
-                    ) ||
-                    project.checkpoints.length === 0 ? (
+                    {checkpoints.length === 0 ? (
 
                         <div className="no-checkpoints">
                             <span>📋</span>
-
-                            <p>
-                                لا توجد مراحل مسجلة للمشروع حتى الآن.
-                            </p>
+                            <p>لا توجد مراحل مسجلة للمشروع حتى الآن.</p>
                         </div>
 
                     ) : (
 
                         <div className="checkpoints-list">
 
-                            {project.checkpoints.map(
-                                (checkpoint, index) => (
+                            {checkpoints.map((checkpoint, index) => {
+                                const done = isCheckpointDone(checkpoint);
+
+                                return (
                                     <div
                                         key={
                                             checkpoint?.id ||
@@ -1074,41 +718,31 @@ const AccountManagerProjectDetails = () => {
                                             index
                                         }
                                         className={`checkpoint ${
-                                            checkpoint?.isCompleted
-                                                ? 'completed'
-                                                : ''
+                                            done ? 'completed' : ''
                                         }`}
                                     >
 
                                         <div className="checkpoint-number">
-
-                                            {checkpoint?.isCompleted
-                                                ? '✓'
-                                                : index + 1}
-
+                                            {done ? '✓' : index + 1}
                                         </div>
 
                                         <div className="checkpoint-content">
 
                                             <h3>
                                                 {checkpoint?.title ||
-                                                    `المرحلة ${
-                                                        index + 1
-                                                    }`}
+                                                    `المرحلة ${index + 1}`}
                                             </h3>
 
                                             {checkpoint?.note && (
-                                                <p>
-                                                    {
-                                                        checkpoint.note
-                                                    }
-                                                </p>
+                                                <p>{checkpoint.note}</p>
                                             )}
 
-                                            {checkpoint?.fileUrl && (
+                                            {(checkpoint?.fileUrl ||
+                                                checkpoint?.imageLink) && (
                                                 <a
                                                     href={
-                                                        checkpoint.fileUrl
+                                                        checkpoint.fileUrl ||
+                                                        checkpoint.imageLink
                                                     }
                                                     target="_blank"
                                                     rel="noreferrer"
@@ -1122,19 +756,15 @@ const AccountManagerProjectDetails = () => {
 
                                         <span
                                             className={`checkpoint-status ${
-                                                checkpoint?.isCompleted
-                                                    ? 'completed'
-                                                    : 'pending'
+                                                done ? 'completed' : 'pending'
                                             }`}
                                         >
-                                            {checkpoint?.isCompleted
-                                                ? 'مكتملة'
-                                                : 'قيد التنفيذ'}
+                                            {done ? 'مكتملة' : 'قيد التنفيذ'}
                                         </span>
 
                                     </div>
-                                )
-                            )}
+                                );
+                            })}
 
                         </div>
 
@@ -1142,58 +772,38 @@ const AccountManagerProjectDetails = () => {
 
                 </section>
 
-                {/* =================================================
-                    Files
-                ================================================= */}
+                {/* Files */}
 
                 <section className="files-grid">
 
                     <div className="details-card">
 
                         <div className="card-header">
-
                             <div>
-                                <span>
-                                    RENDER
-                                </span>
-
-                                <h2>
-                                    ملف الـ Render
-                                </h2>
+                                <span>RENDER</span>
+                                <h2>ملف الـ Render</h2>
                             </div>
-
                         </div>
 
                         {project.renderFileLink ? (
 
                             <a
-                                href={
-                                    project.renderFileLink
-                                }
+                                href={project.renderFileLink}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="file-card"
                             >
-
-                                <div className="file-icon">
-                                    🎨
-                                </div>
+                                <div className="file-icon">🎨</div>
 
                                 <div>
                                     <strong>
                                         {project.renderFileName ||
                                             'Render File'}
                                     </strong>
-
-                                    <span>
-                                        فتح الملف
-                                    </span>
+                                    <span>فتح الملف</span>
                                 </div>
 
-                                <span>
-                                    ↗
-                                </span>
-
+                                <span>↗</span>
                             </a>
 
                         ) : (
@@ -1209,49 +819,31 @@ const AccountManagerProjectDetails = () => {
                     <div className="details-card">
 
                         <div className="card-header">
-
                             <div>
-                                <span>
-                                    PRESENTATION
-                                </span>
-
-                                <h2>
-                                    ملف العرض
-                                </h2>
+                                <span>PRESENTATION</span>
+                                <h2>ملف العرض</h2>
                             </div>
-
                         </div>
 
                         {project.presentationFileLink ? (
 
                             <a
-                                href={
-                                    project.presentationFileLink
-                                }
+                                href={project.presentationFileLink}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="file-card"
                             >
-
-                                <div className="file-icon">
-                                    🖼️
-                                </div>
+                                <div className="file-icon">🖼️</div>
 
                                 <div>
                                     <strong>
                                         {project.presentationFileName ||
                                             'Presentation File'}
                                     </strong>
-
-                                    <span>
-                                        فتح الملف
-                                    </span>
+                                    <span>فتح الملف</span>
                                 </div>
 
-                                <span>
-                                    ↗
-                                </span>
-
+                                <span>↗</span>
                             </a>
 
                         ) : (
@@ -1266,32 +858,21 @@ const AccountManagerProjectDetails = () => {
 
                 </section>
 
-                {/* =================================================
-                    Coordinator Notes
-                ================================================= */}
+                {/* Coordinator Notes */}
 
                 <section className="details-card notes-card">
 
                     <div className="card-header">
-
                         <div>
-                            <span>
-                                COORDINATOR NOTES
-                            </span>
-
-                            <h2>
-                                ملاحظات الـ Coordinator
-                            </h2>
+                            <span>COORDINATOR NOTES</span>
+                            <h2>ملاحظات الـ Coordinator</h2>
                         </div>
-
                     </div>
 
                     <div className="notes-content">
 
                         {project.coordinatorNotes ? (
-                            <p>
-                                {project.coordinatorNotes}
-                            </p>
+                            <p>{project.coordinatorNotes}</p>
                         ) : (
                             <span>
                                 لا توجد ملاحظات من الـ Coordinator حتى الآن.
@@ -1306,9 +887,7 @@ const AccountManagerProjectDetails = () => {
 
             <style>{`
 
-                * {
-                    box-sizing: border-box;
-                }
+                * { box-sizing: border-box; }
 
                 .project-details-page {
                     min-height: 100vh;
@@ -1342,13 +921,8 @@ const AccountManagerProjectDetails = () => {
                     cursor: pointer;
                 }
 
-                .back-button:hover {
-                    color: #111827;
-                }
-
-                .back-button span {
-                    font-size: 18px;
-                }
+                .back-button:hover { color: #111827; }
+                .back-button span { font-size: 18px; }
 
                 .project-header {
                     padding: 25px;
@@ -1407,15 +981,9 @@ const AccountManagerProjectDetails = () => {
                     font-weight: 700;
                 }
 
-                .status-badge.in-progress {
-                    background: #eff6ff;
-                    color: #1d4ed8;
-                }
-
-                .status-badge.completed {
-                    background: #ecfdf5;
-                    color: #047857;
-                }
+                .status-badge.in-progress { background: #eff6ff; color: #1d4ed8; }
+                .status-badge.completed { background: #ecfdf5; color: #047857; }
+                .status-badge.pending { background: #fef3c7; color: #92400e; }
 
                 .edit-button {
                     min-height: 40px;
@@ -1429,14 +997,8 @@ const AccountManagerProjectDetails = () => {
                     cursor: pointer;
                 }
 
-                .edit-button:hover {
-                    background: #f9fafb;
-                }
-
-                .edit-button:disabled {
-                    opacity: 0.55;
-                    cursor: not-allowed;
-                }
+                .edit-button:hover { background: #f9fafb; }
+                .edit-button:disabled { opacity: 0.55; cursor: not-allowed; }
 
                 .message {
                     margin-bottom: 20px;
@@ -1456,17 +1018,8 @@ const AccountManagerProjectDetails = () => {
                     cursor: pointer;
                 }
 
-                .error-message {
-                    border: 1px solid #fecaca;
-                    background: #fef2f2;
-                    color: #991b1b;
-                }
-
-                .success-message {
-                    border: 1px solid #bbf7d0;
-                    background: #f0fdf4;
-                    color: #166534;
-                }
+                .error-message { border: 1px solid #fecaca; background: #fef2f2; color: #991b1b; }
+                .success-message { border: 1px solid #bbf7d0; background: #f0fdf4; color: #166534; }
 
                 .details-grid {
                     display: grid;
@@ -1488,9 +1041,7 @@ const AccountManagerProjectDetails = () => {
                     background: #ffffff;
                 }
 
-                .main-card {
-                    min-width: 0;
-                }
+                .main-card { min-width: 0; }
 
                 .card-header {
                     display: flex;
@@ -1529,11 +1080,9 @@ const AccountManagerProjectDetails = () => {
                     border-bottom: 1px solid #f3f4f6;
                 }
 
-                .info-item.full {
-                    grid-column: 1 / -1;
-                }
+                .info-item.full { grid-column: 1 / -1; }
 
-                .info-item span {
+                .info-item > span {
                     display: block;
                     margin-bottom: 7px;
                     color: #9ca3af;
@@ -1553,15 +1102,37 @@ const AccountManagerProjectDetails = () => {
                     font-size: 13px;
                     line-height: 1.8;
                     white-space: pre-wrap;
+                    overflow-wrap: anywhere;
                 }
 
-                .edit-form {
-                    width: 100%;
+                .brief-attachment-link {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 12px;
+                    flex-wrap: wrap;
+                    padding: 12px 14px;
+                    border: 1px solid #dbeafe;
+                    border-radius: 10px;
+                    background: #f8fbff;
+                    color: #1d4ed8;
+                    text-decoration: none;
+                    overflow-wrap: anywhere;
+                    font-size: 12px;
+                    font-weight: 800;
                 }
 
-                .form-group {
-                    margin-bottom: 17px;
+                .brief-attachment-link:hover { background: #eff6ff; }
+
+                .brief-attachment-link span {
+                    color: #475569;
+                    font-size: 11px;
+                    margin: 0;
                 }
+
+                .edit-form { width: 100%; }
+
+                .form-group { margin-bottom: 17px; }
 
                 .form-group label {
                     display: block;
@@ -1587,13 +1158,22 @@ const AccountManagerProjectDetails = () => {
                 .form-group input:focus,
                 .form-group textarea:focus {
                     border-color: #111827;
-                    box-shadow:
-                        0 0 0 3px rgba(17, 24, 39, 0.07);
+                    box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.07);
                 }
 
-                .form-group textarea {
-                    resize: vertical;
-                    line-height: 1.7;
+                .form-group input:disabled,
+                .form-group textarea:disabled {
+                    background: #f8fafc;
+                    opacity: 0.7;
+                }
+
+                .form-group textarea { resize: vertical; line-height: 1.7; }
+
+                .hint {
+                    display: block;
+                    margin-top: 6px;
+                    color: #64748b;
+                    font-size: 11px;
                 }
 
                 .date-grid {
@@ -1622,23 +1202,11 @@ const AccountManagerProjectDetails = () => {
                     cursor: pointer;
                 }
 
-                .cancel-button {
-                    border: 1px solid #e5e7eb;
-                    background: #ffffff;
-                    color: #374151;
-                }
-
-                .save-button {
-                    border: none;
-                    background: #111827;
-                    color: #ffffff;
-                }
+                .cancel-button { border: 1px solid #e5e7eb; background: #ffffff; color: #374151; }
+                .save-button { border: none; background: #111827; color: #ffffff; }
 
                 .save-button:disabled,
-                .cancel-button:disabled {
-                    opacity: 0.55;
-                    cursor: not-allowed;
-                }
+                .cancel-button:disabled { opacity: 0.55; cursor: not-allowed; }
 
                 .status-display {
                     display: flex;
@@ -1660,20 +1228,11 @@ const AccountManagerProjectDetails = () => {
                     font-weight: 800;
                 }
 
-                .large-status-icon.in-progress {
-                    background: #eff6ff;
-                    color: #2563eb;
-                }
+                .large-status-icon.in-progress { background: #eff6ff; color: #2563eb; }
+                .large-status-icon.completed { background: #ecfdf5; color: #059669; }
+                .large-status-icon.pending { background: #fef3c7; color: #b45309; }
 
-                .large-status-icon.completed {
-                    background: #ecfdf5;
-                    color: #059669;
-                }
-
-                .status-display h3 {
-                    margin: 0 0 7px;
-                    font-size: 17px;
-                }
+                .status-display h3 { margin: 0 0 7px; font-size: 17px; }
 
                 .status-display p {
                     margin: 0;
@@ -1732,9 +1291,7 @@ const AccountManagerProjectDetails = () => {
                     line-height: 1.6;
                 }
 
-                .checkpoints-card {
-                    margin-top: 18px;
-                }
+                .checkpoints-card { margin-top: 18px; }
 
                 .checkpoint-count {
                     min-width: 42px;
@@ -1750,10 +1307,7 @@ const AccountManagerProjectDetails = () => {
                     font-weight: 700;
                 }
 
-                .checkpoints-list {
-                    display: flex;
-                    flex-direction: column;
-                }
+                .checkpoints-list { display: flex; flex-direction: column; }
 
                 .checkpoint {
                     display: flex;
@@ -1763,9 +1317,7 @@ const AccountManagerProjectDetails = () => {
                     border-bottom: 1px solid #f3f4f6;
                 }
 
-                .checkpoint:last-child {
-                    border-bottom: none;
-                }
+                .checkpoint:last-child { border-bottom: none; }
 
                 .checkpoint-number {
                     width: 32px;
@@ -1781,20 +1333,11 @@ const AccountManagerProjectDetails = () => {
                     font-weight: 700;
                 }
 
-                .checkpoint.completed .checkpoint-number {
-                    background: #ecfdf5;
-                    color: #047857;
-                }
+                .checkpoint.completed .checkpoint-number { background: #ecfdf5; color: #047857; }
 
-                .checkpoint-content {
-                    flex: 1;
-                    min-width: 0;
-                }
+                .checkpoint-content { flex: 1; min-width: 0; }
 
-                .checkpoint-content h3 {
-                    margin: 1px 0 5px;
-                    font-size: 13px;
-                }
+                .checkpoint-content h3 { margin: 1px 0 5px; font-size: 13px; }
 
                 .checkpoint-content p {
                     margin: 0 0 6px;
@@ -1803,15 +1346,8 @@ const AccountManagerProjectDetails = () => {
                     line-height: 1.6;
                 }
 
-                .file-link {
-                    color: #2563eb;
-                    font-size: 11px;
-                    text-decoration: none;
-                }
-
-                .file-link:hover {
-                    text-decoration: underline;
-                }
+                .file-link { color: #2563eb; font-size: 11px; text-decoration: none; }
+                .file-link:hover { text-decoration: underline; }
 
                 .checkpoint-status {
                     flex-shrink: 0;
@@ -1821,15 +1357,8 @@ const AccountManagerProjectDetails = () => {
                     font-weight: 700;
                 }
 
-                .checkpoint-status.completed {
-                    background: #ecfdf5;
-                    color: #047857;
-                }
-
-                .checkpoint-status.pending {
-                    background: #f3f4f6;
-                    color: #6b7280;
-                }
+                .checkpoint-status.completed { background: #ecfdf5; color: #047857; }
+                .checkpoint-status.pending { background: #f3f4f6; color: #6b7280; }
 
                 .no-checkpoints,
                 .no-file {
@@ -1844,13 +1373,8 @@ const AccountManagerProjectDetails = () => {
                     font-size: 12px;
                 }
 
-                .no-checkpoints span {
-                    font-size: 23px;
-                }
-
-                .no-checkpoints p {
-                    margin: 0;
-                }
+                .no-checkpoints span { font-size: 23px; }
+                .no-checkpoints p { margin: 0; }
 
                 .files-grid {
                     display: grid;
@@ -1870,14 +1394,10 @@ const AccountManagerProjectDetails = () => {
                     background: #ffffff;
                     color: inherit;
                     text-decoration: none;
-                    transition: background 0.2s ease,
-                                border-color 0.2s ease;
+                    transition: background 0.2s ease, border-color 0.2s ease;
                 }
 
-                .file-card:hover {
-                    background: #f9fafb;
-                    border-color: #d1d5db;
-                }
+                .file-card:hover { background: #f9fafb; border-color: #d1d5db; }
 
                 .file-icon {
                     width: 40px;
@@ -1891,10 +1411,7 @@ const AccountManagerProjectDetails = () => {
                     font-size: 18px;
                 }
 
-                .file-card > div:nth-child(2) {
-                    min-width: 0;
-                    flex: 1;
-                }
+                .file-card > div:nth-child(2) { min-width: 0; flex: 1; }
 
                 .file-card strong {
                     display: block;
@@ -1905,19 +1422,10 @@ const AccountManagerProjectDetails = () => {
                     font-size: 11px;
                 }
 
-                .file-card span {
-                    color: #9ca3af;
-                    font-size: 10px;
-                }
+                .file-card span { color: #9ca3af; font-size: 10px; }
+                .file-card > span:last-child { color: #374151; font-size: 16px; }
 
-                .file-card > span:last-child {
-                    color: #374151;
-                    font-size: 16px;
-                }
-
-                .notes-card {
-                    margin-top: 18px;
-                }
+                .notes-card { margin-top: 18px; }
 
                 .notes-content {
                     padding: 15px;
@@ -1933,66 +1441,11 @@ const AccountManagerProjectDetails = () => {
                     white-space: pre-wrap;
                 }
 
-                .notes-content span {
-                    color: #9ca3af;
-                    font-size: 12px;
-                }
-
-                .not-found-container {
-                    min-height: calc(100vh - 70px);
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    padding: 30px;
-                }
-
-                .not-found-card {
-                    width: min(480px, 100%);
-                    padding: 35px;
-                    border: 1px solid #e5e7eb;
-                    border-radius: 15px;
-                    background: #ffffff;
-                    text-align: center;
-                }
-
-                .not-found-icon {
-                    font-size: 42px;
-                    margin-bottom: 15px;
-                }
-
-                .not-found-card h2 {
-                    margin: 0 0 9px;
-                    font-size: 21px;
-                }
-
-                .not-found-card p {
-                    margin: 0 0 22px;
-                    color: #6b7280;
-                    font-size: 12px;
-                    line-height: 1.7;
-                }
-
-                .not-found-card button {
-                    min-height: 40px;
-                    padding: 0 18px;
-                    border: none;
-                    border-radius: 8px;
-                    background: #111827;
-                    color: #ffffff;
-                    font-size: 12px;
-                    font-weight: 700;
-                    cursor: pointer;
-                }
+                .notes-content span { color: #9ca3af; font-size: 12px; }
 
                 @media (max-width: 900px) {
-                    .details-grid {
-                        grid-template-columns: 1fr;
-                    }
-
-                    .side-column {
-                        display: grid;
-                        grid-template-columns: 1fr 1fr;
-                    }
+                    .details-grid { grid-template-columns: 1fr; }
+                    .side-column { display: grid; grid-template-columns: 1fr 1fr; }
                 }
 
                 @media (max-width: 700px) {
@@ -2001,74 +1454,17 @@ const AccountManagerProjectDetails = () => {
                         padding-top: 22px;
                     }
 
-                    .project-header {
-                        align-items: flex-start;
-                        flex-direction: column;
-                    }
-
-                    .edit-button {
-                        width: 100%;
-                    }
-
-                    .information-content {
-                        grid-template-columns: 1fr;
-                    }
-
-                    .info-item.full {
-                        grid-column: auto;
-                    }
-
-                    .side-column {
-                        display: flex;
-                    }
-
-                    .files-grid {
-                        grid-template-columns: 1fr;
-                    }
-
-                    .date-grid {
-                        grid-template-columns: 1fr;
-                    }
-
-                    .checkpoint {
-                        flex-wrap: wrap;
-                    }
-
-                    .checkpoint-status {
-                        margin-right: 45px;
-                    }
-
-                    .form-actions {
-                        flex-direction: column;
-                    }
-
-                    .cancel-button,
-                    .save-button {
-                        width: 100%;
-                    }
-                }
-
-
-                .brief-attachment-link {
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    gap: 12px;
-                    flex-wrap: wrap;
-                    padding: 12px 14px;
-                    border: 1px solid #dbeafe;
-                    border-radius: 10px;
-                    background: #f8fbff;
-                    color: #1d4ed8;
-                    text-decoration: none;
-                    overflow-wrap: anywhere;
-                    font-size: 12px;
-                    font-weight: 800;
-                }
-
-                .brief-attachment-link span {
-                    color: #475569;
-                    font-size: 11px;
+                    .project-header { align-items: flex-start; flex-direction: column; }
+                    .edit-button { width: 100%; }
+                    .information-content { grid-template-columns: 1fr; }
+                    .info-item.full { grid-column: auto; }
+                    .side-column { display: flex; }
+                    .files-grid { grid-template-columns: 1fr; }
+                    .date-grid { grid-template-columns: 1fr; }
+                    .checkpoint { flex-wrap: wrap; }
+                    .checkpoint-status { margin-right: 45px; }
+                    .form-actions { flex-direction: column; }
+                    .cancel-button, .save-button { width: 100%; }
                 }
 
             `}</style>
