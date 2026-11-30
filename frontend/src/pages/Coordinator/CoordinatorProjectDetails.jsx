@@ -12,7 +12,6 @@ import {
 } from 'react-router-dom';
 
 import Navbar from '../../components/shared/Navbar';
-import NotificationBell from '../../components/shared/NotificationBell';
 import Loading from '../../components/shared/Loading';
 
 import {
@@ -852,10 +851,6 @@ export default function CoordinatorProjectDetails() {
                     </div>
 
                     <div className="header-actions">
-
-                        <NotificationBell
-                            user={user}
-                        />
 
                         <button
                             type="button"

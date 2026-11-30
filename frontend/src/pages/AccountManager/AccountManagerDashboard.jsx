@@ -16,7 +16,6 @@ import {
 } from '../../services/accountManagerService';
 
 import Navbar from '../../components/shared/Navbar';
-import NotificationBell from '../../components/shared/NotificationBell';
 import Loading from '../../components/shared/Loading';
 
 import {
@@ -296,8 +295,6 @@ const AccountManagerDashboard = () => {
                 <section className="dashboard-header">
 
                     <div className="header-actions">
-
-                        <NotificationBell user={user} />
 
                         <button
                             type="button"

@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import Navbar from '../../components/shared/Navbar';
-import NotificationBell from '../../components/shared/NotificationBell';
 import Loading from '../../components/shared/Loading';
 
 import {
@@ -317,8 +316,6 @@ const AccountManagerProjectDetails = () => {
                         <span>→</span>
                         العودة للمشاريع
                     </button>
-
-                    <NotificationBell user={user} />
 
                 </div>
 
