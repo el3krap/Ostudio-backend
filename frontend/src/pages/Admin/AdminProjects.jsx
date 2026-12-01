@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import Navbar from '../../components/shared/Navbar';
-import NotificationBell from '../../components/shared/NotificationBell';
 import Loading from '../../components/shared/Loading';
 
 import {
@@ -625,27 +624,7 @@ const AdminProjects = () => {
 
                 <section className="page-header">
 
-                    <div>
-
-                        <span className="eyebrow">
-                            ADMIN / PROJECTS
-                        </span>
-
-                        <h1>
-                            إدارة المشاريع
-                        </h1>
-
-                        <p>
-                            عرض وإدارة جميع مشاريع النظام.
-                        </p>
-
-                    </div>
-
                     <div className="header-actions">
-
-                        <NotificationBell
-                            user={user}
-                        />
 
                         <button
                             type="button"
@@ -1517,96 +1496,53 @@ const AdminProjects = () => {
 
                 .admin-projects-page {
                     min-height: 100vh;
-
                     background: #f7f7f8;
-
                     color: #111827;
-
                     direction: rtl;
                 }
 
                 .admin-projects-content {
-                    width: min(
-                        1450px,
-                        calc(100% - 48px)
-                    );
-
+                    width: min(1450px, calc(100% - 48px));
                     margin: 0 auto;
-
                     padding: 40px 0 70px;
                 }
 
+                /* الأزرار على اليمين (الصفحة RTL فـ flex-start = يمين) */
                 .page-header {
                     display: flex;
-                    align-items: flex-end;
-                    justify-content: space-between;
-
+                    align-items: center;
+                    justify-content: flex-start;
                     gap: 25px;
-
-                    margin-bottom: 30px;
+                    margin-bottom: 20px;
                 }
 
                 .eyebrow {
                     display: inline-block;
-
                     margin-bottom: 8px;
-
                     color: #9ca3af;
-
                     font-size: 10px;
                     font-weight: 800;
-
                     letter-spacing: 1.7px;
-
                     direction: ltr;
-                }
-
-                .page-header h1 {
-                    margin: 0;
-
-                    font-size: clamp(
-                        28px,
-                        4vw,
-                        40px
-                    );
-
-                    font-weight: 800;
-
-                    letter-spacing: -1px;
-                }
-
-                .page-header p {
-                    margin: 8px 0 0;
-
-                    color: #6b7280;
-
-                    font-size: 13px;
                 }
 
                 .header-actions {
                     display: flex;
                     align-items: center;
-
                     gap: 8px;
                 }
 
                 .dashboard-button,
                 .refresh-button {
                     min-height: 41px;
-
                     padding: 0 14px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 8px;
-
                     background: #ffffff;
                     color: #111827;
-
                     font-family: inherit;
-
                     font-size: 10px;
                     font-weight: 700;
-
                     cursor: pointer;
                 }
 
@@ -1617,158 +1553,110 @@ const AdminProjects = () => {
 
                 .refresh-button:disabled {
                     opacity: 0.6;
-
                     cursor: not-allowed;
                 }
 
                 .error-box {
                     margin-bottom: 20px;
-
                     padding: 13px 16px;
-
                     display: flex;
                     align-items: center;
-
                     gap: 9px;
-
                     border: 1px solid #fecaca;
                     border-radius: 9px;
-
                     background: #fef2f2;
                     color: #991b1b;
-
                     font-size: 12px;
                 }
 
                 .error-box button {
                     margin-right: auto;
-
                     border: none;
                     background: transparent;
-
                     color: #991b1b;
-
                     font-size: 20px;
-
                     cursor: pointer;
                 }
 
                 .stats {
                     display: grid;
-
-                    grid-template-columns:
-                        repeat(3, 1fr);
-
+                    grid-template-columns: repeat(3, 1fr);
                     gap: 14px;
-
                     margin-bottom: 20px;
                 }
 
                 .stat-card {
                     min-height: 95px;
-
                     padding: 17px;
-
                     display: flex;
                     align-items: center;
-
                     gap: 13px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 11px;
-
                     background: #ffffff;
                 }
 
                 .stat-icon {
                     width: 42px;
                     height: 42px;
-
                     flex-shrink: 0;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
                     border-radius: 9px;
-
                     background: #f3f4f6;
-
                     font-size: 18px;
                 }
 
                 .stat-card span {
                     display: block;
-
                     margin-bottom: 5px;
-
                     color: #6b7280;
-
                     font-size: 10px;
                 }
 
                 .stat-card strong {
                     display: block;
-
                     font-size: 25px;
-
                     line-height: 1;
                 }
 
                 .filters {
                     padding: 14px;
-
                     display: flex;
                     align-items: center;
-
                     gap: 12px;
-
                     margin-bottom: 18px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 11px;
-
                     background: #ffffff;
                 }
 
                 .search-box {
                     min-width: 250px;
-
                     flex: 1;
-
                     height: 40px;
-
                     display: flex;
                     align-items: center;
-
                     gap: 8px;
-
                     padding: 0 11px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 8px;
-
                     background: #ffffff;
                 }
 
                 .search-box > span {
                     color: #9ca3af;
-
                     font-size: 14px;
                 }
 
                 .search-box input {
                     width: 100%;
-
                     border: none;
                     outline: none;
-
                     background: transparent;
-
                     color: #111827;
-
                     font-family: inherit;
-
                     font-size: 11px;
                 }
 
@@ -1778,56 +1666,37 @@ const AdminProjects = () => {
 
                 .search-box button {
                     border: none;
-
                     background: transparent;
-
                     color: #9ca3af;
-
                     font-size: 18px;
-
                     cursor: pointer;
                 }
 
                 .filter-buttons {
                     display: flex;
-
                     gap: 4px;
-
                     padding: 3px;
-
                     border-radius: 8px;
-
                     background: #f3f4f6;
                 }
 
                 .filter-buttons button {
                     min-height: 34px;
-
                     padding: 0 12px;
-
                     border: none;
                     border-radius: 6px;
-
                     background: transparent;
-
                     color: #6b7280;
-
                     font-family: inherit;
-
                     font-size: 10px;
                     font-weight: 600;
-
                     cursor: pointer;
                 }
 
                 .filter-buttons button.active {
                     background: #ffffff;
-
                     color: #111827;
-
-                    box-shadow:
-                        0 1px 3px
-                        rgba(0, 0, 0, 0.08);
+                    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
                 }
 
                 .results-header {
@@ -1837,7 +1706,6 @@ const AdminProjects = () => {
                 .results-header > div {
                     display: flex;
                     align-items: center;
-
                     gap: 9px;
                 }
 
@@ -1847,32 +1715,21 @@ const AdminProjects = () => {
 
                 .results-header span {
                     color: #9ca3af;
-
                     font-size: 10px;
                 }
 
                 .projects-grid {
                     display: grid;
-
-                    grid-template-columns:
-                        repeat(
-                            3,
-                            minmax(0, 1fr)
-                        );
-
+                    grid-template-columns: repeat(3, minmax(0, 1fr));
                     gap: 16px;
                 }
 
                 .project-card {
                     min-width: 0;
-
                     padding: 19px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 12px;
-
                     background: #ffffff;
-
                     transition:
                         transform 0.18s ease,
                         box-shadow 0.18s ease;
@@ -1880,40 +1737,30 @@ const AdminProjects = () => {
 
                 .project-card:hover {
                     transform: translateY(-2px);
-
-                    box-shadow:
-                        0 12px 26px
-                        rgba(0, 0, 0, 0.06);
+                    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.06);
                 }
 
                 .card-top {
                     display: flex;
                     align-items: center;
                     justify-content: space-between;
-
                     margin-bottom: 14px;
                 }
 
                 .project-icon {
                     width: 40px;
                     height: 40px;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
                     border-radius: 9px;
-
                     background: #f3f4f6;
-
                     font-size: 18px;
                 }
 
                 .status {
                     padding: 5px 8px;
-
                     border-radius: 999px;
-
                     font-size: 8px;
                     font-weight: 700;
                 }
@@ -1935,24 +1782,15 @@ const AdminProjects = () => {
 
                 .project-title {
                     width: 100%;
-
                     margin: 0 0 7px;
-
                     padding: 0;
-
                     border: none;
-
                     background: transparent;
-
                     color: #111827;
-
                     text-align: right;
-
                     font-family: inherit;
-
                     font-size: 15px;
                     font-weight: 800;
-
                     cursor: pointer;
                 }
 
@@ -1962,101 +1800,67 @@ const AdminProjects = () => {
 
                 .description {
                     min-height: 38px;
-
                     margin: 0 0 15px;
-
                     color: #6b7280;
-
                     font-size: 10px;
-
                     line-height: 1.7;
-
                     display: -webkit-box;
                     -webkit-line-clamp: 2;
                     -webkit-box-orient: vertical;
-
                     overflow: hidden;
                 }
 
                 .project-meta {
                     display: grid;
-
-                    grid-template-columns:
-                        1fr 1fr;
-
+                    grid-template-columns: 1fr 1fr;
                     gap: 10px;
-
                     padding: 13px 0;
-
-                    border-top:
-                        1px solid #f3f4f6;
-
-                    border-bottom:
-                        1px solid #f3f4f6;
+                    border-top: 1px solid #f3f4f6;
+                    border-bottom: 1px solid #f3f4f6;
                 }
 
                 .project-meta span,
                 .assignments span {
                     display: block;
-
                     margin-bottom: 4px;
-
                     color: #9ca3af;
-
                     font-size: 8px;
                 }
 
                 .project-meta strong,
                 .assignments strong {
                     display: block;
-
                     overflow: hidden;
-
                     color: #374151;
-
                     font-size: 9px;
-
                     text-overflow: ellipsis;
-
                     white-space: nowrap;
                 }
 
                 .assignments {
                     display: grid;
-
-                    grid-template-columns:
-                        1fr 1fr;
-
+                    grid-template-columns: 1fr 1fr;
                     gap: 10px;
-
                     padding: 12px 0;
                 }
 
                 .card-actions {
                     display: grid;
-
-                    grid-template-columns:
-                        1.2fr 1fr 0.8fr;
-
+                    grid-template-columns: 1.2fr 1fr 0.8fr;
                     gap: 6px;
                 }
 
                 .card-actions button {
                     min-height: 35px;
-
                     border-radius: 7px;
-
                     font-family: inherit;
-
                     font-size: 9px;
                     font-weight: 700;
-
                     cursor: pointer;
                 }
 
                 .details-button {
                     border: 1px solid #e5e7eb;
-
                     background: #ffffff;
                     color: #111827;
                 }
@@ -2067,7 +1871,6 @@ const AdminProjects = () => {
 
                 .edit-button {
                     border: 1px solid #dbeafe;
-
                     background: #eff6ff;
                     color: #1d4ed8;
                 }
@@ -2078,7 +1881,6 @@ const AdminProjects = () => {
 
                 .delete-button {
                     border: 1px solid #fee2e2;
-
                     background: #fef2f2;
                     color: #b91c1c;
                 }
@@ -2089,100 +1891,60 @@ const AdminProjects = () => {
 
                 .empty-state {
                     min-height: 300px;
-
                     padding: 40px 20px;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
                     flex-direction: column;
-
                     text-align: center;
-
                     border: 1px dashed #d1d5db;
                     border-radius: 12px;
-
                     background: #ffffff;
                 }
 
                 .empty-icon {
                     width: 58px;
                     height: 58px;
-
                     margin-bottom: 13px;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
                     border-radius: 13px;
-
                     background: #f3f4f6;
-
                     font-size: 25px;
                 }
 
                 .empty-state h2 {
                     margin: 0 0 6px;
-
                     font-size: 17px;
                 }
 
                 .empty-state p {
                     margin: 0;
-
                     color: #9ca3af;
-
                     font-size: 11px;
                 }
 
                 .modal-overlay {
                     position: fixed;
-
                     inset: 0;
-
                     z-index: 1000;
-
                     padding: 25px;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
-                    background:
-                        rgba(
-                            0,
-                            0,
-                            0,
-                            0.45
-                        );
-
+                    background: rgba(0, 0, 0, 0.45);
                     overflow-y: auto;
                 }
 
                 .modal {
-                    width: min(
-                        760px,
-                        100%
-                    );
-
-                    max-height: calc(
-                        100vh - 50px
-                    );
-
+                    width: min(760px, 100%);
+                    max-height: calc(100vh - 50px);
                     padding: 24px;
-
                     overflow-y: auto;
-
                     border-radius: 14px;
-
                     background: #ffffff;
-
-                    box-shadow:
-                        0 25px 70px
-                        rgba(0, 0, 0, 0.18);
-
+                    box-shadow: 0 25px 70px rgba(0, 0, 0, 0.18);
                     direction: rtl;
                 }
 
@@ -2190,46 +1952,34 @@ const AdminProjects = () => {
                     display: flex;
                     align-items: flex-start;
                     justify-content: space-between;
-
                     margin-bottom: 22px;
                 }
 
                 .modal-header h2 {
                     margin: 0;
-
                     font-size: 21px;
                 }
 
                 .modal-header > button {
                     width: 34px;
                     height: 34px;
-
                     border: none;
                     border-radius: 7px;
-
                     background: #f3f4f6;
-
                     color: #6b7280;
-
                     font-size: 21px;
-
                     cursor: pointer;
                 }
 
                 .modal-header > button:disabled {
                     opacity: 0.5;
-
                     cursor: not-allowed;
                 }
 
                 .form-grid {
                     display: grid;
-
-                    grid-template-columns:
-                        1fr 1fr;
-
+                    grid-template-columns: 1fr 1fr;
                     gap: 13px;
-
                     margin-bottom: 13px;
                 }
 
@@ -2241,11 +1991,8 @@ const AdminProjects = () => {
                 .form-grid label span,
                 .full-field span {
                     display: block;
-
                     margin-bottom: 6px;
-
                     color: #374151;
-
                     font-size: 10px;
                     font-weight: 700;
                 }
@@ -2254,20 +2001,13 @@ const AdminProjects = () => {
                 .form-grid select,
                 .full-field textarea {
                     width: 100%;
-
                     padding: 10px 11px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 7px;
-
                     outline: none;
-
                     background: #ffffff;
-
                     color: #111827;
-
                     font-family: inherit;
-
                     font-size: 11px;
                 }
 
@@ -2283,20 +2023,14 @@ const AdminProjects = () => {
 
                 .full-field textarea {
                     resize: vertical;
-
                     line-height: 1.7;
                 }
 
                 .form-section-title {
                     margin: 20px 0 12px;
-
                     padding-bottom: 7px;
-
-                    border-bottom:
-                        1px solid #f3f4f6;
-
+                    border-bottom: 1px solid #f3f4f6;
                     color: #111827;
-
                     font-size: 11px;
                     font-weight: 800;
                 }
@@ -2304,37 +2038,28 @@ const AdminProjects = () => {
                 .modal-actions {
                     display: flex;
                     justify-content: flex-end;
-
                     gap: 8px;
-
                     margin-top: 22px;
                 }
 
                 .modal-actions button {
                     min-height: 39px;
-
                     padding: 0 17px;
-
                     border-radius: 7px;
-
                     font-family: inherit;
-
                     font-size: 10px;
                     font-weight: 700;
-
                     cursor: pointer;
                 }
 
                 .cancel-button {
                     border: 1px solid #e5e7eb;
-
                     background: #ffffff;
                     color: #374151;
                 }
 
                 .save-button {
                     border: none;
-
                     background: #111827;
                     color: #ffffff;
                 }
@@ -2342,77 +2067,55 @@ const AdminProjects = () => {
                 .save-button:disabled,
                 .cancel-button:disabled {
                     opacity: 0.55;
-
                     cursor: not-allowed;
                 }
 
                 .delete-modal {
-                    width: min(
-                        430px,
-                        100%
-                    );
-
+                    width: min(430px, 100%);
                     padding: 28px;
-
                     border-radius: 14px;
-
                     background: #ffffff;
-
                     text-align: center;
                 }
 
                 .delete-icon {
                     width: 58px;
                     height: 58px;
-
                     margin: 0 auto 14px;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
                     border-radius: 14px;
-
                     background: #fef2f2;
-
                     font-size: 25px;
                 }
 
                 .delete-modal h2 {
                     margin: 0 0 9px;
-
                     font-size: 20px;
                 }
 
                 .delete-modal p {
                     margin: 6px 0;
-
                     color: #6b7280;
-
                     font-size: 11px;
                 }
 
                 .delete-modal > strong {
                     display: block;
-
                     margin: 10px 0;
-
                     color: #111827;
-
                     font-size: 13px;
                 }
 
                 .delete-modal .delete-warning {
                     margin-top: 13px;
-
                     color: #b91c1c;
-
                     font-size: 10px;
                 }
 
                 .danger-confirm {
                     border: none;
-
                     background: #dc2626;
                     color: #ffffff;
                 }
@@ -2423,18 +2126,13 @@ const AdminProjects = () => {
 
                 .danger-confirm:disabled {
                     opacity: 0.6;
-
                     cursor: not-allowed;
                 }
 
                 @media (max-width: 1100px) {
 
                     .projects-grid {
-                        grid-template-columns:
-                            repeat(
-                                2,
-                                minmax(0, 1fr)
-                            );
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
                     }
 
                     .filters {
@@ -2451,19 +2149,16 @@ const AdminProjects = () => {
 
                     .admin-projects-content {
                         width: calc(100% - 28px);
-
                         padding-top: 28px;
                     }
 
                     .page-header {
                         align-items: flex-start;
-
                         flex-direction: column;
                     }
 
                     .header-actions {
                         width: 100%;
-
                         flex-wrap: wrap;
                     }
 
@@ -2473,18 +2168,15 @@ const AdminProjects = () => {
                     }
 
                     .stats {
-                        grid-template-columns:
-                            1fr;
+                        grid-template-columns: 1fr;
                     }
 
                     .projects-grid {
-                        grid-template-columns:
-                            1fr;
+                        grid-template-columns: 1fr;
                     }
 
                     .filters {
                         align-items: stretch;
-
                         flex-direction: column;
                     }
 
@@ -2501,8 +2193,7 @@ const AdminProjects = () => {
                     }
 
                     .form-grid {
-                        grid-template-columns:
-                            1fr;
+                        grid-template-columns: 1fr;
                     }
 
                 }
@@ -2510,8 +2201,7 @@ const AdminProjects = () => {
                 @media (max-width: 480px) {
 
                     .card-actions {
-                        grid-template-columns:
-                            1fr 1fr;
+                        grid-template-columns: 1fr 1fr;
                     }
 
                     .details-button {
@@ -2523,9 +2213,7 @@ const AdminProjects = () => {
                     }
 
                     .modal {
-                        max-height:
-                            calc(100vh - 24px);
-
+                        max-height: calc(100vh - 24px);
                         padding: 18px;
                     }
 
