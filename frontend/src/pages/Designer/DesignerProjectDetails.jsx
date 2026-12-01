@@ -20,15 +20,96 @@ import {
     logoutUser
 } from '../../services/authService';
 
+import * as designerService from '../../services/designerService';
+
 import {
     getMyProject,
     getProjectCheckpoints,
     updateCheckpoint,
     updateRender,
     getPresentation,
-    updatePresentation,
+    updatePresentation
 } from '../../services/designerService';
 
+/* =========================================================
+   File Upload (from device — any file type)
+
+   - إذا أضفت دالة uploadFile(file, folder) في designerService
+     (ترفع الملف على التخزين وترجع { url, name } أو الرابط فقط)
+     فالصفحة هتستخدمها تلقائيًا.
+   - غير كده بتحوّل الملف لـ data URL (حد أقصى MAX_INLINE_MB).
+========================================================= */
+
+const MAX_INLINE_MB = 8;
+
+function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('تعذر قراءة الملف.'));
+
+        reader.readAsDataURL(file);
+    });
+}
+
+async function uploadFileFromDevice(file, folder) {
+    if (typeof designerService.uploadFile === 'function') {
+        const result = await designerService.uploadFile(file, folder);
+
+        const url =
+            typeof result === 'string'
+                ? result
+                : result?.url || result?.fileUrl || result?.link || '';
+
+        if (!url) {
+            throw new Error('فشل رفع الملف: لم يتم استلام رابط الملف.');
+        }
+
+        return {
+            url,
+            name: (typeof result === 'object' && result?.name) || file.name
+        };
+    }
+
+    if (file.size > MAX_INLINE_MB * 1024 * 1024) {
+        throw new Error(`حجم الملف أكبر من ${MAX_INLINE_MB}MB.`);
+    }
+
+    return {
+        url: await readFileAsDataUrl(file),
+        name: file.name
+    };
+}
+
+/** روابط data: لا تُفتح مباشرة في تبويب جديد، فنحوّلها لـ Blob. */
+function openFileUrl(event, url) {
+    if (!String(url || '').startsWith('data:')) return;
+
+    event.preventDefault();
+
+    try {
+        const [meta, payload] = String(url).split(',');
+        const mime =
+            (meta.match(/data:(.*?)(;base64)?$/) || [])[1] ||
+            'application/octet-stream';
+
+        const binary = atob(payload);
+        const bytes = new Uint8Array(binary.length);
+
+        for (let index = 0; index < binary.length; index += 1) {
+            bytes[index] = binary.charCodeAt(index);
+        }
+
+        const blobUrl = URL.createObjectURL(
+            new Blob([bytes], { type: mime })
+        );
+
+        window.open(blobUrl, '_blank', 'noopener');
+    } catch {
+        // ignore
+    }
+}
 
 /* =========================================================
    Helpers
@@ -37,12 +118,7 @@ import {
 function getId(item) {
     if (!item) return '';
 
-    return (
-        item._id ||
-        item.id ||
-        item.mongoId ||
-        ''
-    );
+    return item._id || item.id || item.mongoId || '';
 }
 
 function getProjectName(project) {
@@ -55,64 +131,67 @@ function getProjectName(project) {
 }
 
 function formatDate(value) {
-    if (!value) {
-        return 'غير محدد';
-    }
+    if (!value) return 'غير محدد';
 
     const date = new Date(value);
 
-    if (Number.isNaN(date.getTime())) {
-        return String(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+
+    return date.toLocaleDateString('ar-EG', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+    });
+}
+
+function normalizeStatus(status) {
+    if (status === 'completed' || status === 'complete' || status === 'done') {
+        return 'completed';
     }
 
-    return date.toLocaleDateString(
-        'ar-EG',
-        {
-            year: 'numeric',
-            month: 'long',
-            day: 'numeric'
-        }
-    );
+    if (status === 'pending') {
+        return 'pending';
+    }
+
+    return 'in-progress';
 }
 
 function getStatusLabel(status) {
-    switch (status) {
-        case 'completed':
-        case 'complete':
-        case 'done':
-            return 'مكتمل';
+    const normalized = normalizeStatus(status);
 
-        case 'in-progress':
-        case 'in_progress':
-        case 'progress':
-            return 'قيد التنفيذ';
+    if (normalized === 'completed') return '✓ مكتمل';
+    if (normalized === 'pending') return '⏳ معلق';
 
-        case 'pending':
-            return 'معلق';
-
-        default:
-            return status || 'غير محدد';
-    }
+    return '↻ قيد التنفيذ';
 }
 
-function getStatusClass(status) {
-    switch (status) {
-        case 'completed':
-        case 'complete':
-        case 'done':
-            return 'status-completed';
+function isUrl(value) {
+    return /^https?:\/\//i.test(String(value || '').trim());
+}
 
-        case 'in-progress':
-        case 'in_progress':
-        case 'progress':
-            return 'status-progress';
+function isImageFile(url, name) {
+    if (String(url || '').startsWith('data:image/')) return true;
 
-        case 'pending':
-            return 'status-pending';
+    const pattern = /\.(png|jpe?g|gif|webp|svg|bmp|avif)(\?.*)?$/i;
 
-        default:
-            return 'status-default';
-    }
+    return pattern.test(String(name || '')) || pattern.test(String(url || ''));
+}
+
+/**
+ * يفصل رابط ملف الـ Brief عن نصه.
+ */
+function getBriefInfo(project) {
+    const brief = String(project?.brief || '').trim();
+
+    const url =
+        project?.briefFileUrl ||
+        (isUrl(brief) ? brief : '');
+
+    const text = isUrl(brief)
+        ? ''
+        : (brief || (isUrl(project?.briefName) ? '' : project?.briefName) || '');
+
+    return { url, text };
 }
 
 function getCheckpointId(checkpoint) {
@@ -124,36 +203,47 @@ function getCheckpointId(checkpoint) {
     );
 }
 
-function getCheckpointTitle(checkpoint) {
+function getCheckpointFile(checkpoint) {
+    return {
+        url: checkpoint?.fileUrl || checkpoint?.imageLink || '',
+        name: checkpoint?.fileName || ''
+    };
+}
+
+function isCheckpointApproved(checkpoint) {
     return (
-        checkpoint?.title ||
-        checkpoint?.name ||
-        `Checkpoint ${getCheckpointId(checkpoint)}`
+        checkpoint?.status === 'approved' ||
+        checkpoint?.isCompleted === true ||
+        checkpoint?.completed === true ||
+        checkpoint?.completion === true
     );
 }
 
-function isCheckpointCompleted(checkpoint) {
-    return Boolean(
-        checkpoint?.isCompleted ||
-        checkpoint?.completed ||
-        checkpoint?.completion
-    );
+/** approved | revision | review | waiting */
+function getCheckpointState(checkpoint) {
+    if (isCheckpointApproved(checkpoint)) return 'approved';
+
+    if (checkpoint?.status === 'revision_requested') return 'revision';
+
+    if (getCheckpointFile(checkpoint).url) return 'review';
+
+    return 'waiting';
 }
+
+const CHECKPOINT_STATE_LABELS = {
+    approved: 'معتمدة ✓',
+    revision: 'تعديل مطلوب',
+    review: 'بانتظار مراجعة المنسق',
+    waiting: 'بانتظار رفع ملفك'
+};
 
 function getAssignmentType(project, user) {
-    if (!project || !user) {
-        return 'assigned';
-    }
+    if (!project || !user) return 'assigned';
 
-    const userId =
-        getId(user) ||
-        user?.firebaseUid;
+    const userId = getId(user) || user?.firebaseUid;
 
-    const mainDesigner =
-        project?.assignedDesigner;
-
-    const presenter =
-        project?.assignedPresenter;
+    const mainDesigner = project?.assignedDesigner;
+    const presenter = project?.assignedPresenter;
 
     const mainDesignerId =
         project?.assignedDesignerId ||
@@ -165,611 +255,392 @@ function getAssignmentType(project, user) {
         getId(presenter) ||
         presenter?.firebaseUid;
 
-    const isMain =
-        Boolean(
-            userId &&
-            mainDesignerId &&
-            String(userId) ===
-                String(mainDesignerId)
-        );
+    const isMain = Boolean(
+        userId && mainDesignerId && String(userId) === String(mainDesignerId)
+    );
 
-    const isPresenter =
-        Boolean(
-            userId &&
-            presenterId &&
-            String(userId) ===
-                String(presenterId)
-        );
+    const isPresenter = Boolean(
+        userId && presenterId && String(userId) === String(presenterId)
+    );
 
-    if (isMain && isPresenter) {
-        return 'both';
-    }
-
-    if (isMain) {
-        return 'main';
-    }
-
-    if (isPresenter) {
-        return 'presentation';
-    }
+    if (isMain && isPresenter) return 'both';
+    if (isMain) return 'main';
+    if (isPresenter) return 'presentation';
 
     return 'assigned';
 }
-
 
 /* =========================================================
    Component
 ========================================================= */
 
 export default function DesignerProjectDetails() {
-    const navigate =
-        useNavigate();
+    const navigate = useNavigate();
 
-    const {
-        projectId
-    } = useParams();
+    const { projectId } = useParams();
 
-    const [user, setUser] =
-        useState(null);
+    const [user, setUser] = useState(null);
+    const [project, setProject] = useState(null);
+    const [checkpoints, setCheckpoints] = useState([]);
+    const [presentation, setPresentation] = useState(null);
 
-    const [project, setProject] =
-        useState(null);
+    const [loading, setLoading] = useState(true);
 
-    const [checkpoints, setCheckpoints] =
-        useState([]);
+    /* '' | 'cp-<id>' | 'render' | 'presentation' | 'note' */
+    const [busy, setBusy] = useState('');
 
-    const [presentation, setPresentation] =
-        useState(null);
+    const [error, setError] = useState('');
+    const [success, setSuccess] = useState('');
 
-    const [loading, setLoading] =
-        useState(true);
-
-    const [saving, setSaving] =
-        useState(false);
-
-    const [checkpointSaving, setCheckpointSaving] =
-        useState('');
-
-    const [error, setError] =
-        useState('');
-
-    const [success, setSuccess] =
-        useState('');
-
-    const [activeTab, setActiveTab] =
-        useState('overview');
-
-    const [renderForm, setRenderForm] =
-        useState({
-            renderFileLink: '',
-            renderFileName: '',
-            renderStatus: ''
-        });
-
-    const [presentationForm, setPresentationForm] =
-        useState({
-            presentationFileLink: '',
-            presentationFileName: '',
-            presenterNote: ''
-        });
-
-    const [checkpointModal, setCheckpointModal] =
-        useState(null);
-
-    const [checkpointForm, setCheckpointForm] =
-        useState({
-            fileUrl: '',
-            fileName: ''
-        });
-
+    const [presenterNote, setPresenterNote] = useState('');
 
     /* =====================================================
        Verify User
     ===================================================== */
 
-    const verifyUser =
-        useCallback(() => {
-            const currentUser =
-                getCurrentUser();
+    const verifyUser = useCallback(async () => {
+        const currentUser = await getCurrentUser();
 
-            if (!currentUser) {
-                navigate(
-                    '/login',
-                    {
-                        replace: true
-                    }
-                );
+        if (!currentUser || currentUser.role !== 'designer') {
+            navigate('/login', { replace: true });
+            return null;
+        }
 
-                return null;
-            }
+        setUser(currentUser);
 
-            if (
-                currentUser.role !==
-                'designer'
-            ) {
-                navigate(
-                    '/login',
-                    {
-                        replace: true
-                    }
-                );
-
-                return null;
-            }
-
-            setUser(currentUser);
-
-            return currentUser;
-        }, [navigate]);
-
+        return currentUser;
+    }, [navigate]);
 
     /* =====================================================
        Load Project
     ===================================================== */
 
-    const loadProject =
-        useCallback(async () => {
+    const loadProject = useCallback(async () => {
+        try {
+            setLoading(true);
+            setError('');
+            setSuccess('');
+
+            const currentUser = await verifyUser();
+
+            if (!currentUser) return;
+
+            if (!projectId) {
+                setError('معرف المشروع غير موجود.');
+                return;
+            }
+
+            const [projectData, checkpointsResponse] = await Promise.all([
+                getMyProject(projectId),
+                getProjectCheckpoints(projectId)
+            ]);
+
+            if (!projectData) {
+                setError('لم يتم العثور على المشروع.');
+                return;
+            }
+
+            setProject(projectData);
+
+            setCheckpoints(
+                Array.isArray(checkpointsResponse) ? checkpointsResponse : []
+            );
+
+            setPresenterNote(projectData?.presenterNote || '');
+
+            /*
+             * Presentation is optional.
+             * If the endpoint is not available or the Designer is not
+             * the presenter, the main project data remains usable.
+             */
             try {
-                setLoading(true);
-                setError('');
-                setSuccess('');
+                const presentationResponse = await getPresentation(projectId);
 
-                const currentUser =
-                    verifyUser();
+                setPresentation(presentationResponse);
 
-                if (!currentUser) {
-                    return;
-                }
-
-                if (!projectId) {
-                    setError(
-                        'معرف المشروع غير موجود.'
+                if (presentationResponse) {
+                    setPresenterNote(
+                        (previous) =>
+                            presentationResponse?.presenterNote ?? previous
                     );
 
-                    return;
-                }
-
-                const [
-                    projectResponse,
-                    checkpointsResponse
-                ] = await Promise.all([
-                    getMyProject(
-                        projectId
-                    ),
-                    getProjectCheckpoints(
-                        projectId
-                    )
-                ]);
-
-                const projectData =
-                    projectResponse;
-
-                if (!projectData) {
-                    setError(
-                        'لم يتم العثور على المشروع.'
-                    );
-
-                    return;
-                }
-
-                setProject(
-                    projectData
-                );
-
-                setCheckpoints(
-                    Array.isArray(
-                        checkpointsResponse
-                    )
-                        ? checkpointsResponse
-                        : []
-                );
-
-                setRenderForm({
-                    renderFileLink:
-                        projectData?.renderFileLink ||
-                        '',
-                    renderFileName:
-                        projectData?.renderFileName ||
-                        '',
-                    renderStatus:
-                        projectData?.renderStatus ||
-                        ''
-                });
-
-                setPresentationForm({
-                    presentationFileLink:
-                        projectData?.presentationFileLink ||
-                        '',
-                    presentationFileName:
-                        projectData?.presentationFileName ||
-                        '',
-                    presenterNote:
-                        projectData?.presenterNote ||
-                        ''
-                });
-
-                /*
-                 * Presentation is optional.
-                 * If the endpoint is not available
-                 * or the Designer is not the presenter,
-                 * the main project data remains usable.
-                 */
-                try {
-                    const presentationResponse =
-                        await getPresentation(
-                            projectId
-                        );
-
-                    setPresentation(
-                        presentationResponse
-                    );
-
-                    if (
-                        presentationResponse
-                    ) {
-                        setPresentationForm(
-                            (previous) => ({
+                    setProject((previous) =>
+                        previous
+                            ? {
+                                ...previous,
                                 presentationFileLink:
                                     presentationResponse?.presentationFileLink ??
                                     previous.presentationFileLink,
-
                                 presentationFileName:
                                     presentationResponse?.presentationFileName ??
-                                    previous.presentationFileName,
-
-                                presenterNote:
-                                    presentationResponse?.presenterNote ??
-                                    previous.presenterNote
-                            })
-                        );
-                    }
-                } catch (presentationError) {
-                    console.warn(
-                        'Presentation data could not be loaded:',
-                        presentationError
+                                    previous.presentationFileName
+                            }
+                            : previous
                     );
-
-                    setPresentation(null);
                 }
-            } catch (err) {
-                console.error(
-                    'Designer Project Details Error:',
-                    err
+            } catch (presentationError) {
+                console.warn(
+                    'Presentation data could not be loaded:',
+                    presentationError
                 );
 
-                if (
-                    err?.status === 401 ||
-                    err?.status === 403
-                ) {
-                    navigate(
-                        '/login',
-                        {
-                            replace: true
-                        }
-                    );
-
-                    return;
-                }
-
-                setError(
-                    err?.message ||
-                    'حدث خطأ أثناء تحميل المشروع.'
-                );
-            } finally {
-                setLoading(false);
+                setPresentation(null);
             }
-        }, [
-            navigate,
-            projectId,
-            verifyUser
-        ]);
+        } catch (err) {
+            console.error('Designer Project Details Error:', err);
 
+            if (err?.status === 401 || err?.status === 403) {
+                navigate('/login', { replace: true });
+                return;
+            }
+
+            setError(err?.message || 'حدث خطأ أثناء تحميل المشروع.');
+        } finally {
+            setLoading(false);
+        }
+    }, [navigate, projectId, verifyUser]);
 
     useEffect(() => {
         loadProject();
     }, [loadProject]);
 
-
     /* =====================================================
        Assignment Type
     ===================================================== */
 
-    const assignmentType =
-        useMemo(
-            () =>
-                getAssignmentType(
-                    project,
-                    user
-                ),
-            [
-                project,
-                user
-            ]
-        );
-
+    const assignmentType = useMemo(
+        () => getAssignmentType(project, user),
+        [project, user]
+    );
 
     const canEditProject =
-        assignmentType === 'main' ||
-        assignmentType === 'both';
+        assignmentType === 'main' || assignmentType === 'both';
 
     const canEditPresentation =
-        assignmentType === 'presentation' ||
-        assignmentType === 'both';
-
+        assignmentType === 'presentation' || assignmentType === 'both';
 
     /* =====================================================
-       Checkpoint Modal
+       Checkpoint upload
     ===================================================== */
 
-    const openCheckpointEditor =
-        (checkpoint) => {
-            setCheckpointModal(
-                checkpoint
-            );
+    const handleCheckpointUpload = async (checkpoint, event) => {
+        const file = event.target.files?.[0];
 
-            setCheckpointForm({
-                fileUrl:
-                    checkpoint?.fileUrl ||
-                    checkpoint?.imageLink ||
-                    '',
-                fileName:
-                    checkpoint?.fileName ||
-                    ''
-            });
+        event.target.value = '';
 
+        if (!file) return;
+
+        const checkpointId = getCheckpointId(checkpoint);
+
+        if (!checkpointId) {
+            setError('معرف الـ Checkpoint غير موجود.');
+            return;
+        }
+
+        try {
+            setBusy(`cp-${checkpointId}`);
             setError('');
             setSuccess('');
-        };
 
+            const uploaded = await uploadFileFromDevice(file, 'checkpoints');
 
-    const closeCheckpointEditor =
-        () => {
-            if (checkpointSaving) {
-                return;
-            }
-
-            setCheckpointModal(
-                null
+            const response = await updateCheckpoint(
+                projectId,
+                checkpointId,
+                {
+                    fileUrl: uploaded.url,
+                    fileName: uploaded.name
+                }
             );
 
-            setCheckpointForm({
-                fileUrl: '',
-                fileName: ''
-            });
-        };
+            const wasRevision = checkpoint?.status === 'revision_requested';
 
-
-    const saveCheckpoint =
-        async (event) => {
-            event.preventDefault();
-
-            if (!checkpointModal) {
-                return;
-            }
-
-            const checkpointId =
-                getCheckpointId(
-                    checkpointModal
-                );
-
-            if (!checkpointId) {
-                setError(
-                    'معرف الـ Checkpoint غير موجود.'
-                );
-
-                return;
-            }
-
-            try {
-                setCheckpointSaving(
-                    String(checkpointId)
-                );
-
-                setError('');
-                setSuccess('');
-
-                const response =
-                    await updateCheckpoint(
-                        projectId,
-                        checkpointId,
-                        checkpointForm
-                    );
-
-                const updatedCheckpoint =
-                    response?.checkpoint ||
-                    response;
-
-                setCheckpoints(
-                    (previous) =>
-                        previous.map(
-                            (checkpoint) =>
-                                String(
-                                    getCheckpointId(
-                                        checkpoint
-                                    )
-                                ) ===
-                                String(
-                                    checkpointId
-                                )
-                                    ? {
-                                        ...checkpoint,
-                                        ...updatedCheckpoint,
-                                        ...checkpointForm
-                                    }
-                                    : checkpoint
-                        )
-                );
-
-                setSuccess(
-                    'تم تحديث الـ Checkpoint بنجاح.'
-                );
-
-                closeCheckpointEditor();
-            } catch (err) {
-                console.error(
-                    'Checkpoint update error:',
-                    err
-                );
-
-                setError(
-                    err?.message ||
-                    'تعذر تحديث الـ Checkpoint.'
-                );
-            } finally {
-                setCheckpointSaving('');
-            }
-        };
-
-
-    /* =====================================================
-       Render
-    ===================================================== */
-
-    const saveRender =
-        async (event) => {
-            event.preventDefault();
-
-            if (!canEditProject) {
-                setError(
-                    'ليس لديك صلاحية تعديل بيانات الـ Render لهذا المشروع.'
-                );
-
-                return;
-            }
-
-            try {
-                setSaving(true);
-                setError('');
-                setSuccess('');
-
-                const response =
-                    await updateRender(
-                        projectId,
-                        renderForm
-                    );
-
-                const updatedProject =
-                    response?.project ||
-                    response;
-
-                setProject(
-                    (previous) =>
-                        previous
-                            ? {
-                                ...previous,
-                                ...updatedProject,
-                                ...renderForm
-                            }
-                            : previous
-                );
-
-                setSuccess(
-                    'تم حفظ بيانات الـ Render بنجاح.'
-                );
-            } catch (err) {
-                console.error(
-                    'Render update error:',
-                    err
-                );
-
-                setError(
-                    err?.message ||
-                    'تعذر حفظ بيانات الـ Render.'
-                );
-            } finally {
-                setSaving(false);
-            }
-        };
-
-
-    /* =====================================================
-       Presentation
-    ===================================================== */
-
-    const savePresentation =
-        async (event) => {
-            event.preventDefault();
-
-            if (!canEditPresentation) {
-                setError(
-                    'ليس لديك صلاحية تعديل العرض التقديمي لهذا المشروع.'
-                );
-
-                return;
-            }
-
-            try {
-                setSaving(true);
-                setError('');
-                setSuccess('');
-
-                const response =
-                    await updatePresentation(
-                        projectId,
-                        presentationForm
-                    );
-
-                const updatedProject =
-                    response?.project ||
-                    response;
-
-                setPresentation(
-                    response
-                );
-
-                setProject(
-                    (previous) =>
-                        previous
-                            ? {
-                                ...previous,
-                                ...updatedProject,
-                                ...presentationForm
-                            }
-                            : previous
-                );
-
-                setSuccess(
-                    'تم حفظ بيانات العرض التقديمي بنجاح.'
-                );
-            } catch (err) {
-                console.error(
-                    'Presentation update error:',
-                    err
-                );
-
-                setError(
-                    err?.message ||
-                    'تعذر حفظ بيانات العرض التقديمي.'
-                );
-            } finally {
-                setSaving(false);
-            }
-        };
-
-
-    /* =====================================================
-       Logout
-    ===================================================== */
-
-    const handleLogout =
-        async () => {
-            try {
-                await logoutUser();
-            } catch (err) {
-                console.error(
-                    'Logout error:',
-                    err
-                );
-            } finally {
-                navigate(
-                    '/login',
-                    {
-                        replace: true
+            setCheckpoints((previous) =>
+                previous.map((item) => {
+                    if (String(getCheckpointId(item)) !== String(checkpointId)) {
+                        return item;
                     }
-                );
-            }
+
+                    const base = {
+                        ...item,
+                        fileUrl: uploaded.url,
+                        fileName: uploaded.name,
+                        status: wasRevision ? 'submitted' : item.status
+                    };
+
+                    return response?.checkpoint
+                        ? { ...base, ...response.checkpoint }
+                        : base;
+                })
+            );
+
+            setSuccess('تم رفع الملف وإرساله للمنسق للمراجعة.');
+        } catch (err) {
+            console.error('Checkpoint upload error:', err);
+
+            setError(err?.message || 'تعذر رفع ملف الـ Checkpoint.');
+        } finally {
+            setBusy('');
+        }
+    };
+
+    /* =====================================================
+       Render upload
+    ===================================================== */
+
+    const handleRenderUpload = async (event) => {
+        const file = event.target.files?.[0];
+
+        event.target.value = '';
+
+        if (!file) return;
+
+        if (!canEditProject) {
+            setError('ليس لديك صلاحية تعديل بيانات الـ Render لهذا المشروع.');
+            return;
+        }
+
+        try {
+            setBusy('render');
+            setError('');
+            setSuccess('');
+
+            const uploaded = await uploadFileFromDevice(file, 'render');
+
+            const payload = {
+                renderFileLink: uploaded.url,
+                renderFileName: uploaded.name,
+                renderStatus: project?.renderStatus || ''
+            };
+
+            const response = await updateRender(projectId, payload);
+
+            const updatedProject = response?.project || {};
+
+            setProject((previous) =>
+                previous
+                    ? { ...previous, ...updatedProject, ...payload }
+                    : previous
+            );
+
+            setSuccess('تم رفع ملف الـ Render بنجاح.');
+        } catch (err) {
+            console.error('Render upload error:', err);
+
+            setError(err?.message || 'تعذر رفع ملف الـ Render.');
+        } finally {
+            setBusy('');
+        }
+    };
+
+    /* =====================================================
+       Presentation upload / note
+    ===================================================== */
+
+    const savePresentation = async (overrides = {}, key = 'presentation') => {
+        if (!canEditPresentation) {
+            setError('ليس لديك صلاحية تعديل العرض التقديمي لهذا المشروع.');
+            return false;
+        }
+
+        const payload = {
+            presentationFileLink:
+                overrides.presentationFileLink ??
+                project?.presentationFileLink ??
+                '',
+            presentationFileName:
+                overrides.presentationFileName ??
+                project?.presentationFileName ??
+                '',
+            presenterNote: overrides.presenterNote ?? presenterNote
         };
 
+        try {
+            setBusy(key);
+            setError('');
+            setSuccess('');
+
+            const response = await updatePresentation(projectId, payload);
+
+            const updatedProject = response?.project || {};
+
+            setPresentation(response);
+
+            setProject((previous) =>
+                previous
+                    ? { ...previous, ...updatedProject, ...payload }
+                    : previous
+            );
+
+            return true;
+        } catch (err) {
+            console.error('Presentation update error:', err);
+
+            setError(err?.message || 'تعذر حفظ بيانات العرض التقديمي.');
+
+            return false;
+        } finally {
+            setBusy('');
+        }
+    };
+
+    const handlePresentationUpload = async (event) => {
+        const file = event.target.files?.[0];
+
+        event.target.value = '';
+
+        if (!file) return;
+
+        try {
+            setBusy('presentation');
+            setError('');
+
+            const uploaded = await uploadFileFromDevice(file, 'presentation');
+
+            const saved = await savePresentation(
+                {
+                    presentationFileLink: uploaded.url,
+                    presentationFileName: uploaded.name
+                },
+                'presentation'
+            );
+
+            if (saved) {
+                setSuccess('تم رفع ملف العرض التقديمي بنجاح.');
+            }
+        } catch (err) {
+            console.error('Presentation upload error:', err);
+
+            setError(err?.message || 'تعذر رفع ملف العرض التقديمي.');
+            setBusy('');
+        }
+    };
+
+    const handleSaveNote = async () => {
+        const saved = await savePresentation({ presenterNote }, 'note');
+
+        if (saved) {
+            setSuccess('تم حفظ ملاحظات العرض.');
+        }
+    };
+
+    /* =====================================================
+       Logout / Navigation
+    ===================================================== */
+
+    const handleLogout = async () => {
+        try {
+            await logoutUser();
+        } catch (err) {
+            console.error('Logout error:', err);
+        } finally {
+            navigate('/login', { replace: true });
+        }
+    };
+
+    const handleBack = () => {
+        navigate('/designer/dashboard');
+    };
 
     /* =====================================================
        Loading
@@ -777,13 +648,9 @@ export default function DesignerProjectDetails() {
 
     if (loading) {
         return (
-            <Loading
-                fullScreen
-                message="جاري تحميل تفاصيل المشروع..."
-            />
+            <Loading fullScreen message="جاري تحميل تفاصيل المشروع..." />
         );
     }
-
 
     /* =====================================================
        No Project
@@ -791,1229 +658,675 @@ export default function DesignerProjectDetails() {
 
     if (!project) {
         return (
-            <div className="designer-project-page">
+            <div className="project-details-page">
 
-                <Navbar
-                    user={user}
-                    onLogout={handleLogout}
-                    title="OSTUDIO"
-                />
+                <Navbar user={user} onLogout={handleLogout} title="OSTUDIO" />
 
-                <main className="project-container">
+                <main className="empty-project">
 
-                    <div className="error-page">
+                    <div className="empty-icon">📂</div>
 
-                        <div className="error-page-icon">
-                            📁
-                        </div>
+                    <h1>المشروع غير موجود</h1>
 
-                        <h2>
-                            المشروع غير موجود
-                        </h2>
+                    <p>
+                        لم يتم العثور على المشروع أو ليس لديك صلاحية الوصول إليه.
+                    </p>
 
-                        <p>
-                            لم يتم العثور على المشروع
-                            أو ليس لديك صلاحية الوصول إليه.
-                        </p>
-
-                        <button
-                            type="button"
-                            onClick={() =>
-                                navigate(
-                                    '/designer/dashboard'
-                                )
-                            }
-                        >
-                            العودة للوحة التحكم
-                        </button>
-
-                    </div>
+                    <button type="button" onClick={handleBack}>
+                        العودة للمشاريع
+                    </button>
 
                 </main>
 
                 <style>{pageStyles}</style>
-
             </div>
         );
     }
 
+    /* =====================================================
+       Derived Data
+    ===================================================== */
+
+    const currentStatus = normalizeStatus(project.status);
+
+    const briefInfo = getBriefInfo(project);
+
+    const approvedCount = checkpoints.filter(isCheckpointApproved).length;
+
+    const progress = checkpoints.length
+        ? Math.round((approvedCount / checkpoints.length) * 100)
+        : 0;
+
+    const designerName =
+        project?.assignedDesignerName ||
+        project?.assignedDesigner?.name ||
+        project?.assignedDesigner?.displayName ||
+        'غير محدد';
+
+    const presenterName =
+        project?.assignedPresenterName ||
+        project?.assignedPresenter?.name ||
+        project?.assignedPresenter?.displayName ||
+        'غير محدد';
+
+    const roleLabel =
+        assignmentType === 'main'
+            ? 'مصمم المشروع'
+            : assignmentType === 'presentation'
+                ? 'مصمم العرض'
+                : assignmentType === 'both'
+                    ? 'مصمم المشروع والعرض'
+                    : 'مصمم';
+
+    const renderUploading = busy === 'render';
+    const presentationUploading = busy === 'presentation';
 
     /* =====================================================
-       Render Page
+       Render
     ===================================================== */
 
     return (
-        <div className="designer-project-page">
+        <div className="project-details-page">
 
-            <Navbar
-                user={user}
-                onLogout={handleLogout}
-                title="OSTUDIO"
-            />
+            <Navbar user={user} onLogout={handleLogout} title="OSTUDIO" />
 
+            <main className="details-container">
 
-            <main className="project-container">
+                {/* Back button — far left, arrow pointing left */}
 
-                {/* =================================================
-                    Back
-                ================================================= */}
+                <div className="back-row">
+                    <button
+                        type="button"
+                        className="back-button"
+                        onClick={handleBack}
+                    >
+                        <span>العودة للمشاريع</span>
+                        <span aria-hidden="true">←</span>
+                    </button>
+                </div>
 
-                <button
-                    type="button"
-                    className="back-button"
-                    onClick={() =>
-                        navigate(
-                            '/designer/dashboard'
-                        )
-                    }
-                >
-                    → العودة للمشاريع
-                </button>
+                {/* Header */}
 
+                <section className="details-header">
 
-                {/* =================================================
-                    Header
-                ================================================= */}
+                    <div className="title-row">
 
-                <section className="project-header">
-
-                    <div className="project-header-main">
-
-                        <div className="project-icon">
-                            📁
-                        </div>
+                        <div className="project-title-icon">📁</div>
 
                         <div>
 
-                            <div className="project-kicker">
-                                DESIGNER PROJECT
-                            </div>
+                            <h1>{getProjectName(project)}</h1>
 
-                            <h1>
-                                {getProjectName(
-                                    project
-                                )}
-                            </h1>
-
-                            <div className="header-meta">
-
-                                <span
-                                    className={`status-badge ${getStatusClass(
-                                        project?.status
-                                    )}`}
-                                >
-                                    {getStatusLabel(
-                                        project?.status
-                                    )}
-                                </span>
-
-                                <span>
-                                    📅 البداية:{' '}
-                                    {formatDate(
-                                        project?.startDate
-                                    )}
-                                </span>
-
-                                <span>
-                                    ⏰ الموعد النهائي:{' '}
-                                    {formatDate(
-                                        project?.deadline
-                                    )}
-                                </span>
-
-                            </div>
+                            <span className="project-id">
+                                ID: {getId(project) || '—'}
+                            </span>
 
                         </div>
 
                     </div>
 
+                    <div className="role-card">
+                        <span>مهمتك في المشروع</span>
+                        <strong>{roleLabel}</strong>
+                    </div>
 
-                    <div className="assignment-card">
+                </section>
 
-                        <span>
-                            مهمتك في المشروع
+                {/* Alerts */}
+
+                {error && (
+                    <div className="alert error-alert">
+                        <span>⚠️</span>
+                        <span>{error}</span>
+                        <button type="button" onClick={() => setError('')}>×</button>
+                    </div>
+                )}
+
+                {success && (
+                    <div className="alert success-alert">
+                        <span>✓</span>
+                        <span>{success}</span>
+                        <button type="button" onClick={() => setSuccess('')}>×</button>
+                    </div>
+                )}
+
+                {/* Main Grid */}
+
+                <div className="details-grid">
+
+                    {/* Main Details */}
+
+                    <section className="main-card">
+
+                        <div className="card-header">
+
+                            <div>
+                                <h2>بيانات المشروع</h2>
+
+                                <p>
+                                    تفاصيل المشروع الأساسية وملاحظات فريق الإدارة والتنسيق.
+                                </p>
+                            </div>
+
+                        </div>
+
+                        <div className="details-content">
+
+                            {/* Project name */}
+                            <div className="info-item full">
+                                <span>اسم المشروع</span>
+                                <strong>{getProjectName(project)}</strong>
+                            </div>
+
+                            {/* Brief — directly under the project name */}
+                            <div className="info-item full brief-item">
+
+                                <span>Brief</span>
+
+                                {briefInfo.text && (
+                                    <p>{briefInfo.text}</p>
+                                )}
+
+                                {briefInfo.url ? (
+                                    <a
+                                        href={briefInfo.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="brief-link"
+                                        dir="ltr"
+                                        title={briefInfo.url}
+                                    >
+                                        {briefInfo.url}
+                                    </a>
+                                ) : (
+                                    !briefInfo.text && <strong>غير محدد</strong>
+                                )}
+
+                            </div>
+
+                            <div className="info-item full">
+                                <span>الوصف</span>
+                                <p>{project.description || 'لا يوجد وصف.'}</p>
+                            </div>
+
+                            <div className="info-item">
+                                <span>تاريخ البداية</span>
+                                <strong>{formatDate(project.startDate)}</strong>
+                            </div>
+
+                            <div className="info-item">
+                                <span>الموعد النهائي</span>
+                                <strong>{formatDate(project.deadline)}</strong>
+                            </div>
+
+                            <div className="info-item full">
+                                <span>ملاحظات الـ Manager</span>
+                                <p>{project.managerNotes || 'لا توجد ملاحظات.'}</p>
+                            </div>
+
+                            <div className="info-item full">
+                                <span>ملاحظات الـ Coordinator</span>
+                                <p>{project.coordinatorNotes || 'لا توجد ملاحظات.'}</p>
+                            </div>
+
+                        </div>
+
+                    </section>
+
+                    {/* Side Panel */}
+
+                    <aside className="side-column">
+
+                        {/* Status */}
+
+                        <section className="side-card">
+
+                            <div className="side-card-header">
+                                <h2>حالة المشروع</h2>
+                            </div>
+
+                            <div className="status-display">
+                                <span className={`big-status ${currentStatus === 'completed' ? 'completed' : currentStatus === 'pending' ? 'pending' : 'progress'}`}>
+                                    {getStatusLabel(currentStatus)}
+                                </span>
+                            </div>
+
+                            <p className="permission-note">
+                                تغيير حالة المشروع وإنهاؤه من صلاحيات الـ Coordinator.
+                            </p>
+
+                        </section>
+
+                        {/* Team */}
+
+                        <section className="side-card">
+
+                            <div className="side-card-header">
+                                <h2>فريق المشروع</h2>
+                            </div>
+
+                            <div className="person-row">
+                                <div className="person-icon designer">🎨</div>
+                                <div className="person-info">
+                                    <span>مصمم المشروع</span>
+                                    <strong>{designerName}</strong>
+                                </div>
+                            </div>
+
+                            <div className="person-row">
+                                <div className="person-icon presenter">🖥️</div>
+                                <div className="person-info">
+                                    <span>مصمم العرض</span>
+                                    <strong>{presenterName}</strong>
+                                </div>
+                            </div>
+
+                        </section>
+
+                    </aside>
+
+                </div>
+
+                {/* =================================================
+                    Checkpoints (full width)
+                ================================================= */}
+
+                <section className="cp-card">
+
+                    <div className="cp-card-header">
+
+                        <div>
+                            <h2>Checkpoints</h2>
+                            <p>
+                                ارفع تصميم كل مرحلة، وانتظر اعتماد المنسق أو تعليقه.
+                            </p>
+                        </div>
+
+                        <span className="cp-counter">
+                            approved {approvedCount}/{checkpoints.length}
                         </span>
 
-                        <strong>
-                            {assignmentType === 'main'
-                                ? 'مصمم المشروع'
-                                : assignmentType ===
-                                  'presentation'
-                                    ? 'مصمم العرض'
-                                    : assignmentType ===
-                                      'both'
-                                        ? 'مصمم المشروع والعرض'
-                                        : 'مصمم'}
-                        </strong>
+                    </div>
+
+                    {checkpoints.length > 0 && (
+                        <div className="cp-progress">
+                            <div className="cp-progress-track">
+                                <div
+                                    className="cp-progress-bar"
+                                    style={{ width: `${progress}%` }}
+                                />
+                            </div>
+                            <span>{progress}%</span>
+                        </div>
+                    )}
+
+                    {checkpoints.length === 0 ? (
+
+                        <div className="cp-empty">
+                            <span>لا توجد Checkpoints مضافة لهذا المشروع حتى الآن.</span>
+                        </div>
+
+                    ) : (
+
+                        <div className="cp-list">
+
+                            {checkpoints.map((checkpoint, index) => {
+
+                                const id = getCheckpointId(checkpoint);
+                                const file = getCheckpointFile(checkpoint);
+                                const state = getCheckpointState(checkpoint);
+                                const approved = state === 'approved';
+                                const uploading = busy === `cp-${id}`;
+                                const canUpload = canEditProject && !approved;
+
+                                return (
+                                    <div
+                                        className="cp-row"
+                                        key={id || `cp-${index}`}
+                                    >
+
+                                        {/* 1) Left: the checkpoint title */}
+
+                                        <div className={`cp-box cp-title-box state-${state}`}>
+
+                                            <span className="cp-index">{index + 1}</span>
+
+                                            <strong dir="auto">
+                                                {checkpoint.title || checkpoint.name || `Checkpoint ${index + 1}`}
+                                            </strong>
+
+                                            {(checkpoint.description || checkpoint.note) && (
+                                                <small dir="auto">
+                                                    {checkpoint.description || checkpoint.note}
+                                                </small>
+                                            )}
+
+                                            <span className={`cp-state ${state}`}>
+                                                {CHECKPOINT_STATE_LABELS[state]}
+                                            </span>
+
+                                        </div>
+
+                                        {/* 2) Middle: upload from device + preview */}
+
+                                        <div className={`cp-box cp-design-box ${approved ? 'approved' : ''}`}>
+
+                                            {approved && (
+                                                <span className="cp-approved-mark" title="تم الاعتماد">✓</span>
+                                            )}
+
+                                            {file.url && (
+                                                isImageFile(file.url, file.name) ? (
+                                                    <a
+                                                        href={file.url}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="cp-image-link"
+                                                        onClick={(event) => openFileUrl(event, file.url)}
+                                                    >
+                                                        <img
+                                                            src={file.url}
+                                                            alt={checkpoint.title || 'التصميم'}
+                                                        />
+                                                    </a>
+                                                ) : (
+                                                    <a
+                                                        href={file.url}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="cp-file-link"
+                                                        onClick={(event) => openFileUrl(event, file.url)}
+                                                    >
+                                                        <span>📎</span>
+                                                        <strong dir="auto">{file.name || 'ملف التصميم'}</strong>
+                                                        <small>فتح الملف ↗</small>
+                                                    </a>
+                                                )
+                                            )}
+
+                                            {!file.url && !canEditProject && (
+                                                <div className="cp-design-empty">
+                                                    <span>🖼️</span>
+                                                    <small>لم يتم رفع تصميم بعد</small>
+                                                </div>
+                                            )}
+
+                                            {canUpload && (
+                                                <label className={`upload-button ${uploading ? 'is-busy' : ''}`}>
+                                                    <input
+                                                        type="file"
+                                                        onChange={(event) => handleCheckpointUpload(checkpoint, event)}
+                                                        disabled={Boolean(busy)}
+                                                    />
+                                                    {uploading
+                                                        ? 'جاري الرفع...'
+                                                        : file.url
+                                                            ? '⬆ تغيير الملف'
+                                                            : '⬆ رفع ملف من الجهاز'}
+                                                </label>
+                                            )}
+
+                                        </div>
+
+                                        {/* 3) Right: waiting / Done / coordinator comment */}
+
+                                        <div className={`cp-box cp-result-box result-${state}`}>
+
+                                            {approved && (
+                                                <div className="cp-result-done">
+                                                    <b>✓</b>
+                                                    <strong>Done</strong>
+                                                    <small>تم اعتماد التصميم</small>
+                                                </div>
+                                            )}
+
+                                            {state === 'revision' && (
+                                                <div className="cp-result-edit">
+
+                                                    <span className="cp-result-title">
+                                                        تعديل مطلوب
+                                                    </span>
+
+                                                    <div className="cp-comment">
+                                                        <span>تعليق المنسق</span>
+                                                        <p dir="auto">
+                                                            {checkpoint.revisionNote || 'لا يوجد تعليق مكتوب.'}
+                                                        </p>
+                                                    </div>
+
+                                                </div>
+                                            )}
+
+                                            {(state === 'review' || state === 'waiting') && (
+                                                <div className="cp-result-wait">
+                                                    <b>⏳</b>
+                                                    <strong>
+                                                        {state === 'review'
+                                                            ? 'بانتظار مراجعة المنسق'
+                                                            : 'بانتظار رفع الملف'}
+                                                    </strong>
+                                                    <small>
+                                                        {state === 'review'
+                                                            ? 'سيظهر هنا Done أو تعليق التعديل.'
+                                                            : 'ارفع تصميمك ليراجعه المنسق.'}
+                                                    </small>
+                                                </div>
+                                            )}
+
+                                        </div>
+
+                                    </div>
+                                );
+                            })}
+
+                        </div>
+                    )}
+
+                </section>
+
+                {/* =================================================
+                    Files: Render + Presentation
+                ================================================= */}
+
+                <section className="files-card">
+
+                    <div className="section-title-block">
+                        <h2>ملفات المشروع</h2>
+                        <p>ارفع ملفات الـ Render والعرض التقديمي من جهازك (أي نوع ملف).</p>
+                    </div>
+
+                    <div className="files-grid">
+
+                        {/* Render */}
+
+                        <div className="file-field">
+
+                            <div className="file-field-head">
+                                <div className="file-icon">🎬</div>
+                                <div>
+                                    <span>Render</span>
+                                    <strong>الملف النهائي للـ Render</strong>
+                                </div>
+                            </div>
+
+                            <div className="file-field-body">
+
+                                {project.renderFileLink ? (
+                                    <>
+                                        {isImageFile(project.renderFileLink, project.renderFileName) && (
+                                            <a
+                                                href={project.renderFileLink}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="file-preview"
+                                                onClick={(event) => openFileUrl(event, project.renderFileLink)}
+                                            >
+                                                <img
+                                                    src={project.renderFileLink}
+                                                    alt="Render"
+                                                />
+                                            </a>
+                                        )}
+
+                                        <a
+                                            href={project.renderFileLink}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="file-open"
+                                            onClick={(event) => openFileUrl(event, project.renderFileLink)}
+                                        >
+                                            <span dir="auto">
+                                                {project.renderFileName || 'فتح ملف الـ Render'}
+                                            </span>
+                                            <b>↗</b>
+                                        </a>
+                                    </>
+                                ) : (
+                                    <div className="file-empty">
+                                        لم يتم رفع ملف Render بعد.
+                                    </div>
+                                )}
+
+                                {canEditProject ? (
+                                    <label className={`upload-button wide ${renderUploading ? 'is-busy' : ''}`}>
+                                        <input
+                                            type="file"
+                                            onChange={handleRenderUpload}
+                                            disabled={Boolean(busy)}
+                                        />
+                                        {renderUploading
+                                            ? 'جاري الرفع...'
+                                            : project.renderFileLink
+                                                ? '⬆ تغيير ملف الـ Render'
+                                                : '⬆ رفع ملف Render من الجهاز'}
+                                    </label>
+                                ) : (
+                                    <small className="permission-note">
+                                        رفع الـ Render من صلاحيات مصمم المشروع.
+                                    </small>
+                                )}
+
+                            </div>
+
+                        </div>
+
+                        {/* Presentation */}
+
+                        <div className="file-field">
+
+                            <div className="file-field-head">
+                                <div className="file-icon presentation-file">🖥️</div>
+                                <div>
+                                    <span>Presentation</span>
+                                    <strong>ملف العرض التقديمي</strong>
+                                </div>
+                                {presentation && (
+                                    <em className={`file-status ${project.isPresentationApproved ? 'ok' : ''}`}>
+                                        {project.isPresentationApproved ? '✓ معتمد' : 'غير معتمد'}
+                                    </em>
+                                )}
+                            </div>
+
+                            <div className="file-field-body">
+
+                                {project.presentationFileLink ? (
+                                    <>
+                                        {isImageFile(project.presentationFileLink, project.presentationFileName) && (
+                                            <a
+                                                href={project.presentationFileLink}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="file-preview"
+                                                onClick={(event) => openFileUrl(event, project.presentationFileLink)}
+                                            >
+                                                <img
+                                                    src={project.presentationFileLink}
+                                                    alt="Presentation"
+                                                />
+                                            </a>
+                                        )}
+
+                                        <a
+                                            href={project.presentationFileLink}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="file-open"
+                                            onClick={(event) => openFileUrl(event, project.presentationFileLink)}
+                                        >
+                                            <span dir="auto">
+                                                {project.presentationFileName || 'فتح العرض التقديمي'}
+                                            </span>
+                                            <b>↗</b>
+                                        </a>
+                                    </>
+                                ) : (
+                                    <div className="file-empty">
+                                        لم يتم رفع ملف العرض التقديمي بعد.
+                                    </div>
+                                )}
+
+                                {canEditPresentation ? (
+                                    <>
+                                        <label className={`upload-button wide ${presentationUploading ? 'is-busy' : ''}`}>
+                                            <input
+                                                type="file"
+                                                onChange={handlePresentationUpload}
+                                                disabled={Boolean(busy)}
+                                            />
+                                            {presentationUploading
+                                                ? 'جاري الرفع...'
+                                                : project.presentationFileLink
+                                                    ? '⬆ تغيير ملف العرض'
+                                                    : '⬆ رفع ملف العرض من الجهاز'}
+                                        </label>
+
+                                        <div className="note-box">
+
+                                            <label>ملاحظات مقدم العرض</label>
+
+                                            <textarea
+                                                value={presenterNote}
+                                                onChange={(event) => setPresenterNote(event.target.value)}
+                                                rows={4}
+                                                dir="auto"
+                                                placeholder="اكتب ملاحظات العرض..."
+                                                disabled={Boolean(busy)}
+                                            />
+
+                                            <button
+                                                type="button"
+                                                onClick={handleSaveNote}
+                                                disabled={Boolean(busy)}
+                                            >
+                                                {busy === 'note' ? 'جاري الحفظ...' : 'حفظ الملاحظات'}
+                                            </button>
+
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        {project.presenterNote && (
+                                            <div className="file-note">
+                                                <span>Presenter Note</span>
+                                                <p dir="auto">{project.presenterNote}</p>
+                                            </div>
+                                        )}
+
+                                        <small className="permission-note">
+                                            رفع العرض التقديمي من صلاحيات مصمم العرض.
+                                        </small>
+                                    </>
+                                )}
+
+                            </div>
+
+                        </div>
 
                     </div>
 
                 </section>
 
-
-                {/* =================================================
-                    Alerts
-                ================================================= */}
-
-                {error && (
-                    <div className="alert error-alert">
-
-                        <span>
-                            ⚠️
-                        </span>
-
-                        <div>
-                            {error}
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={() =>
-                                setError('')
-                            }
-                        >
-                            ×
-                        </button>
-
-                    </div>
-                )}
-
-
-                {success && (
-                    <div className="alert success-alert">
-
-                        <span>
-                            ✓
-                        </span>
-
-                        <div>
-                            {success}
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={() =>
-                                setSuccess('')
-                            }
-                        >
-                            ×
-                        </button>
-
-                    </div>
-                )}
-
-
-                {/* =================================================
-                    Tabs
-                ================================================= */}
-
-                <div className="tabs">
-
-                    <button
-                        type="button"
-                        className={
-                            activeTab ===
-                            'overview'
-                                ? 'active'
-                                : ''
-                        }
-                        onClick={() =>
-                            setActiveTab(
-                                'overview'
-                            )
-                        }
-                    >
-                        نظرة عامة
-                    </button>
-
-                    <button
-                        type="button"
-                        className={
-                            activeTab ===
-                            'checkpoints'
-                                ? 'active'
-                                : ''
-                        }
-                        onClick={() =>
-                            setActiveTab(
-                                'checkpoints'
-                            )
-                        }
-                    >
-                        Checkpoints
-                        <span>
-                            {checkpoints.length}
-                        </span>
-                    </button>
-
-                    {canEditProject && (
-                        <button
-                            type="button"
-                            className={
-                                activeTab ===
-                                'render'
-                                    ? 'active'
-                                    : ''
-                            }
-                            onClick={() =>
-                                setActiveTab(
-                                    'render'
-                                )
-                            }
-                        >
-                            Render
-                        </button>
-                    )}
-
-                    {canEditPresentation && (
-                        <button
-                            type="button"
-                            className={
-                                activeTab ===
-                                'presentation'
-                                    ? 'active'
-                                    : ''
-                            }
-                            onClick={() =>
-                                setActiveTab(
-                                    'presentation'
-                                )
-                            }
-                        >
-                            Presentation
-                        </button>
-                    )}
-
-                </div>
-
-
-                {/* =================================================
-                    Overview
-                ================================================= */}
-
-                {activeTab === 'overview' && (
-                    <div className="tab-content">
-
-                        <div className="two-column">
-
-                            <section className="panel">
-
-                                <div className="panel-header">
-
-                                    <div>
-                                        <h2>
-                                            بيانات المشروع
-                                        </h2>
-
-                                        <p>
-                                            المعلومات الأساسية
-                                            للمشروع.
-                                        </p>
-                                    </div>
-
-                                </div>
-
-
-                                <div className="details-list">
-
-                                    <div className="detail-item">
-                                        <span>
-                                            اسم المشروع
-                                        </span>
-
-                                        <strong>
-                                            {getProjectName(
-                                                project
-                                            )}
-                                        </strong>
-                                    </div>
-
-
-                                    <div className="detail-item">
-                                        <span>
-                                            Brief
-                                        </span>
-
-                                        <strong>
-                                            {project?.brief ||
-                                                project?.briefName ||
-                                                'غير متوفر'}
-                                        </strong>
-                                    </div>
-
-
-                                    <div className="detail-item">
-                                        <span>
-                                            الوصف
-                                        </span>
-
-                                        <p>
-                                            {project?.description ||
-                                                'لا يوجد وصف.'}
-                                        </p>
-                                    </div>
-
-
-                                    <div className="detail-item">
-                                        <span>
-                                            ملاحظات المدير
-                                        </span>
-
-                                        <p>
-                                            {project?.managerNotes ||
-                                                'لا توجد ملاحظات.'}
-                                        </p>
-                                    </div>
-
-
-                                    <div className="detail-item">
-                                        <span>
-                                            ملاحظات الـ Coordinator
-                                        </span>
-
-                                        <p>
-                                            {project?.coordinatorNotes ||
-                                                'لا توجد ملاحظات.'}
-                                        </p>
-                                    </div>
-
-                                </div>
-
-                            </section>
-
-
-                            <section className="panel">
-
-                                <div className="panel-header">
-
-                                    <div>
-                                        <h2>
-                                            حالة المشروع
-                                        </h2>
-
-                                        <p>
-                                            متابعة حالة تنفيذ
-                                            المشروع.
-                                        </p>
-                                    </div>
-
-                                </div>
-
-
-                                <div className="large-status">
-
-                                    <span
-                                        className={`status-badge ${getStatusClass(
-                                            project?.status
-                                        )}`}
-                                    >
-                                        {getStatusLabel(
-                                            project?.status
-                                        )}
-                                    </span>
-
-                                </div>
-
-
-                                <p className="permission-note">
-                                    تغيير حالة المشروع وإنهاؤه من صلاحيات الـ Coordinator.
-                                </p>
-
-
-                                <div className="date-grid">
-
-                                    <div>
-                                        <span>
-                                            تاريخ البداية
-                                        </span>
-
-                                        <strong>
-                                            {formatDate(
-                                                project?.startDate
-                                            )}
-                                        </strong>
-                                    </div>
-
-                                    <div>
-                                        <span>
-                                            Deadline
-                                        </span>
-
-                                        <strong>
-                                            {formatDate(
-                                                project?.deadline
-                                            )}
-                                        </strong>
-                                    </div>
-
-                                </div>
-
-                            </section>
-
-                        </div>
-
-
-                        {/* Assignment */}
-                        <section className="panel">
-
-                            <div className="panel-header">
-
-                                <div>
-                                    <h2>
-                                        فريق المشروع
-                                    </h2>
-
-                                    <p>
-                                        الأشخاص المسؤولون عن
-                                        المشروع والعرض.
-                                    </p>
-                                </div>
-
-                            </div>
-
-
-                            <div className="people-grid">
-
-                                <div className="person-card">
-
-                                    <div className="person-avatar">
-                                        👨‍🎨
-                                    </div>
-
-                                    <div>
-                                        <span>
-                                            مصمم المشروع
-                                        </span>
-
-                                        <strong>
-                                            {project?.assignedDesignerName ||
-                                                project?.assignedDesigner?.name ||
-                                                'غير محدد'}
-                                        </strong>
-                                    </div>
-
-                                </div>
-
-
-                                <div className="person-card">
-
-                                    <div className="person-avatar">
-                                        🖥️
-                                    </div>
-
-                                    <div>
-                                        <span>
-                                            مصمم العرض
-                                        </span>
-
-                                        <strong>
-                                            {project?.assignedPresenterName ||
-                                                project?.assignedPresenter?.name ||
-                                                'غير محدد'}
-                                        </strong>
-                                    </div>
-
-                                </div>
-
-                            </div>
-
-                        </section>
-
-                    </div>
-                )}
-
-
-                {/* =================================================
-                    Checkpoints
-                ================================================= */}
-
-                {activeTab === 'checkpoints' && (
-                    <div className="tab-content">
-
-                        <section className="panel">
-
-                            <div className="panel-header">
-
-                                <div>
-                                    <h2>
-                                        Checkpoints
-                                    </h2>
-
-                                    <p>
-                                        تابع مراحل تنفيذ المشروع
-                                        وقم بتحديث ما تم إنجازه.
-                                    </p>
-                                </div>
-
-                                <div className="checkpoint-progress">
-
-                                    <strong>
-                                        {
-                                            checkpoints.filter(
-                                                isCheckpointCompleted
-                                            ).length
-                                        }
-                                        /
-                                        {
-                                            checkpoints.length
-                                        }
-                                    </strong>
-
-                                    <span>
-                                        مكتمل
-                                    </span>
-
-                                </div>
-
-                            </div>
-
-
-                            {checkpoints.length === 0 ? (
-                                <div className="empty-inline">
-
-                                    <div>
-                                        📋
-                                    </div>
-
-                                    <h3>
-                                        لا توجد Checkpoints
-                                    </h3>
-
-                                    <p>
-                                        لم يتم إضافة مراحل للمشروع
-                                        حتى الآن.
-                                    </p>
-
-                                </div>
-                            ) : (
-                                <div className="checkpoints-list">
-
-                                    {checkpoints.map(
-                                        (
-                                            checkpoint,
-                                            index
-                                        ) => {
-
-                                            const checkpointId =
-                                                getCheckpointId(
-                                                    checkpoint
-                                                );
-
-                                            const completed =
-                                                isCheckpointCompleted(
-                                                    checkpoint
-                                                );
-
-                                            const busy =
-                                                checkpointSaving ===
-                                                String(
-                                                    checkpointId
-                                                );
-
-                                            return (
-                                                <div
-                                                    className={
-                                                        completed
-                                                            ? 'checkpoint-item completed'
-                                                            : 'checkpoint-item'
-                                                    }
-                                                    key={
-                                                        checkpointId ||
-                                                        index
-                                                    }
-                                                >
-
-                                                    <div
-                                                        className="checkpoint-check"
-                                                        aria-label={
-                                                            completed
-                                                                ? 'تم اعتماد المرحلة'
-                                                                : 'بانتظار مراجعة المنسق'
-                                                        }
-                                                        title="حالة المرحلة يحددها الـ Coordinator"
-                                                    >
-                                                        {completed ? '✓' : '•'}
-                                                    </div>
-
-
-                                                    <div className="checkpoint-content">
-
-                                                        <div className="checkpoint-title-row">
-
-                                                            <h3>
-                                                                {getCheckpointTitle(
-                                                                    checkpoint
-                                                                )}
-                                                            </h3>
-
-                                                            {completed && (
-                                                                <span className="completed-label">
-                                                                    مكتمل
-                                                                </span>
-                                                            )}
-
-                                                        </div>
-
-
-                                                        <p>
-                                                            {checkpoint?.note ||
-                                                                'لا توجد ملاحظات.'}
-                                                        </p>
-
-
-                                                        {(checkpoint?.fileUrl ||
-                                                            checkpoint?.imageLink ||
-                                                            checkpoint?.fileName) && (
-                                                            <div className="checkpoint-file">
-
-                                                                {(
-                                                                    checkpoint?.fileUrl ||
-                                                                    checkpoint?.imageLink
-                                                                ) && (
-                                                                    <a
-                                                                        href={
-                                                                            checkpoint.fileUrl ||
-                                                                            checkpoint.imageLink
-                                                                        }
-                                                                        target="_blank"
-                                                                        rel="noreferrer"
-                                                                        onClick={(event) =>
-                                                                            event.stopPropagation()
-                                                                        }
-                                                                    >
-                                                                        🔗 فتح الملف
-                                                                    </a>
-                                                                )}
-
-                                                                {checkpoint?.fileName && (
-                                                                    <span>
-                                                                        {checkpoint.fileName}
-                                                                    </span>
-                                                                )}
-
-                                                            </div>
-                                                        )}
-
-                                                    </div>
-
-
-                                                    {canEditProject && (
-                                                        <button
-                                                            type="button"
-                                                            className="edit-checkpoint"
-                                                            onClick={() =>
-                                                                openCheckpointEditor(
-                                                                    checkpoint
-                                                                )
-                                                            }
-                                                        >
-                                                            تعديل
-                                                        </button>
-                                                    )}
-
-                                                </div>
-                                            );
-                                        }
-                                    )}
-
-                                </div>
-                            )}
-
-                        </section>
-
-                    </div>
-                )}
-
-
-                {/* =================================================
-                    Render
-                ================================================= */}
-
-                {activeTab === 'render' &&
-                    canEditProject && (
-                        <div className="tab-content">
-
-                            <section className="panel">
-
-                                <div className="panel-header">
-
-                                    <div>
-                                        <h2>
-                                            Render
-                                        </h2>
-
-                                        <p>
-                                            إدارة ملف الـ Render
-                                            وحالته.
-                                        </p>
-                                    </div>
-
-                                    <span
-                                        className={`status-badge ${getStatusClass(
-                                            renderForm.renderStatus
-                                        )}`}
-                                    >
-                                        {renderForm.renderStatus
-                                            ? getStatusLabel(
-                                                renderForm.renderStatus
-                                            )
-                                            : 'غير محدد'}
-                                    </span>
-
-                                </div>
-
-
-                                <form
-                                    onSubmit={
-                                        saveRender
-                                    }
-                                >
-
-                                    <div className="form-grid">
-
-                                        <div className="form-group full">
-                                            <label>
-                                                رابط ملف الـ Render
-                                            </label>
-
-                                            <input
-                                                type="url"
-                                                value={
-                                                    renderForm.renderFileLink
-                                                }
-                                                onChange={(
-                                                    event
-                                                ) =>
-                                                    setRenderForm(
-                                                        (
-                                                            previous
-                                                        ) => ({
-                                                            ...previous,
-                                                            renderFileLink:
-                                                                event
-                                                                    .target
-                                                                    .value
-                                                        })
-                                                    )
-                                                }
-                                                placeholder="https://..."
-                                            />
-                                        </div>
-
-
-                                        <div className="form-group">
-                                            <label>
-                                                اسم الملف
-                                            </label>
-
-                                            <input
-                                                type="text"
-                                                value={
-                                                    renderForm.renderFileName
-                                                }
-                                                onChange={(
-                                                    event
-                                                ) =>
-                                                    setRenderForm(
-                                                        (
-                                                            previous
-                                                        ) => ({
-                                                            ...previous,
-                                                            renderFileName:
-                                                                event
-                                                                    .target
-                                                                    .value
-                                                        })
-                                                    )
-                                                }
-                                                placeholder="render-file.png"
-                                            />
-                                        </div>
-
-
-                                        <div className="form-group">
-                                            <label>
-                                                الحالة
-                                            </label>
-
-                                            <select
-                                                value={
-                                                    renderForm.renderStatus
-                                                }
-                                                disabled
-                                                aria-label="حالة الـ Render يحددها الـ Coordinator"
-                                            >
-                                                <option value="">
-                                                    اختر الحالة
-                                                </option>
-
-                                                <option value="pending">
-                                                    معلقة
-                                                </option>
-
-                                                <option value="in-progress">
-                                                    قيد التنفيذ
-                                                </option>
-
-                                                <option value="completed">
-                                                    مكتملة
-                                                </option>
-                                            </select>
-                                        </div>
-
-                                    </div>
-
-
-                                    <div className="form-actions">
-
-                                        <button
-                                            type="submit"
-                                            disabled={
-                                                saving
-                                            }
-                                        >
-                                            {saving
-                                                ? 'جاري الحفظ...'
-                                                : 'حفظ بيانات Render'}
-                                        </button>
-
-                                    </div>
-
-                                </form>
-
-
-                                <p className="permission-note">
-                                    حالة الـ Render ومراجعته من صلاحيات الـ Coordinator.
-                                </p>
-
-                            </section>
-
-                        </div>
-                    )}
-
-
-                {/* =================================================
-                    Presentation
-                ================================================= */}
-
-                {activeTab === 'presentation' &&
-                    canEditPresentation && (
-                        <div className="tab-content">
-
-                            <section className="panel">
-
-                                <div className="panel-header">
-
-                                    <div>
-                                        <h2>
-                                            Presentation
-                                        </h2>
-
-                                        <p>
-                                            إدارة ملف العرض
-                                            التقديمي والملاحظات.
-                                        </p>
-                                    </div>
-
-                                    <span className="assignment-label">
-                                        مصمم العرض
-                                    </span>
-
-                                </div>
-
-
-                                <form
-                                    onSubmit={
-                                        savePresentation
-                                    }
-                                >
-
-                                    <div className="form-grid">
-
-                                        <div className="form-group full">
-                                            <label>
-                                                رابط ملف العرض
-                                            </label>
-
-                                            <input
-                                                type="url"
-                                                value={
-                                                    presentationForm.presentationFileLink
-                                                }
-                                                onChange={(
-                                                    event
-                                                ) =>
-                                                    setPresentationForm(
-                                                        (
-                                                            previous
-                                                        ) => ({
-                                                            ...previous,
-                                                            presentationFileLink:
-                                                                event
-                                                                    .target
-                                                                    .value
-                                                        })
-                                                    )
-                                                }
-                                                placeholder="https://..."
-                                            />
-                                        </div>
-
-
-                                        <div className="form-group full">
-                                            <label>
-                                                اسم الملف
-                                            </label>
-
-                                            <input
-                                                type="text"
-                                                value={
-                                                    presentationForm.presentationFileName
-                                                }
-                                                onChange={(
-                                                    event
-                                                ) =>
-                                                    setPresentationForm(
-                                                        (
-                                                            previous
-                                                        ) => ({
-                                                            ...previous,
-                                                            presentationFileName:
-                                                                event
-                                                                    .target
-                                                                    .value
-                                                        })
-                                                    )
-                                                }
-                                                placeholder="presentation.pdf"
-                                            />
-                                        </div>
-
-
-                                        <div className="form-group full">
-                                            <label>
-                                                ملاحظات مقدم العرض
-                                            </label>
-
-                                            <textarea
-                                                value={
-                                                    presentationForm.presenterNote
-                                                }
-                                                onChange={(
-                                                    event
-                                                ) =>
-                                                    setPresentationForm(
-                                                        (
-                                                            previous
-                                                        ) => ({
-                                                            ...previous,
-                                                            presenterNote:
-                                                                event
-                                                                    .target
-                                                                    .value
-                                                        })
-                                                    )
-                                                }
-                                                rows={6}
-                                                placeholder="اكتب ملاحظات العرض..."
-                                            />
-                                        </div>
-
-                                    </div>
-
-
-                                    <div className="form-actions">
-
-                                        <button
-                                            type="submit"
-                                            disabled={
-                                                saving
-                                            }
-                                        >
-                                            {saving
-                                                ? 'جاري الحفظ...'
-                                                : 'حفظ بيانات العرض'}
-                                        </button>
-
-                                    </div>
-
-                                </form>
-
-
-                                {presentation && (
-                                    <div className="presentation-status">
-
-                                        <span>
-                                            حالة العرض:
-                                        </span>
-
-                                        <strong>
-                                            {project?.isPresentationApproved
-                                                ? 'تم اعتماد العرض'
-                                                : 'لم يتم اعتماد العرض بعد'}
-                                        </strong>
-
-                                    </div>
-                                )}
-
-                            </section>
-
-                        </div>
-                    )}
-
             </main>
-
-
-            {/* =====================================================
-                Checkpoint Modal
-            ===================================================== */}
-
-            {checkpointModal && (
-                <div
-                    className="modal-overlay"
-                    onMouseDown={
-                        closeCheckpointEditor
-                    }
-                >
-
-                    <div
-                        className="modal"
-                        onMouseDown={(event) =>
-                            event.stopPropagation()
-                        }
-                    >
-
-                        <div className="modal-header">
-
-                            <div>
-                                <h2>
-                                    رفع أو تحديث ملف Checkpoint
-                                </h2>
-
-                                <p>
-                                    {getCheckpointTitle(
-                                        checkpointModal
-                                    )}
-                                </p>
-                            </div>
-
-                            <button
-                                type="button"
-                                onClick={
-                                    closeCheckpointEditor
-                                }
-                            >
-                                ×
-                            </button>
-
-                        </div>
-
-
-                        <form
-                            onSubmit={
-                                saveCheckpoint
-                            }
-                        >
-
-                            <div className="form-group">
-                                <label>
-                                    رابط الملف
-                                </label>
-
-                                <input
-                                    type="url"
-                                    value={
-                                        checkpointForm.fileUrl
-                                    }
-                                    onChange={(
-                                        event
-                                    ) =>
-                                        setCheckpointForm(
-                                            (
-                                                previous
-                                            ) => ({
-                                                ...previous,
-                                                fileUrl:
-                                                    event
-                                                        .target
-                                                        .value
-                                            })
-                                        )
-                                    }
-                                    placeholder="https://..."
-                                />
-                            </div>
-
-
-                            <div className="form-group">
-                                <label>
-                                    اسم الملف
-                                </label>
-
-                                <input
-                                    type="text"
-                                    value={
-                                        checkpointForm.fileName
-                                    }
-                                    onChange={(
-                                        event
-                                    ) =>
-                                        setCheckpointForm(
-                                            (
-                                                previous
-                                            ) => ({
-                                                ...previous,
-                                                fileName:
-                                                    event
-                                                        .target
-                                                        .value
-                                            })
-                                        )
-                                    }
-                                />
-                            </div>
-
-
-                            <div className="modal-actions">
-
-                                <button
-                                    type="button"
-                                    className="cancel-button"
-                                    disabled={
-                                        Boolean(
-                                            checkpointSaving
-                                        )
-                                    }
-                                    onClick={
-                                        closeCheckpointEditor
-                                    }
-                                >
-                                    إلغاء
-                                </button>
-
-                                <button
-                                    type="submit"
-                                    className="save-button"
-                                    disabled={
-                                        Boolean(
-                                            checkpointSaving
-                                        )
-                                    }
-                                >
-                                    {checkpointSaving
-                                        ? 'جاري الحفظ...'
-                                        : 'حفظ التعديل'}
-                                </button>
-
-                            </div>
-
-                        </form>
-
-                    </div>
-
-                </div>
-            )}
-
 
             <style>{pageStyles}</style>
 
@@ -2021,1076 +1334,834 @@ export default function DesignerProjectDetails() {
     );
 }
 
-
 /* =========================================================
    Styles
 ========================================================= */
 
 const pageStyles = `
 
-    * {
-        box-sizing: border-box;
-    }
+    * { box-sizing: border-box; }
 
-    .designer-project-page {
+    .project-details-page {
         min-height: 100vh;
-        background: #f5f7fb;
-        color: #172033;
+        background: linear-gradient(135deg, #f8fafc 0%, #eef2f7 100%);
         direction: rtl;
+        color: #172033;
     }
 
-    .project-container {
-        width: min(
-            1400px,
-            calc(100% - 48px)
-        );
+    .details-container {
+        width: min(1250px, calc(100% - 40px));
         margin: 0 auto;
-        padding: 105px 0 60px;
+        padding: 95px 0 55px;
     }
 
+    .empty-project { min-height: 100vh; padding-top: 150px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #f8fafc; direction: rtl; text-align: center; }
+    .empty-icon { width: 70px; height: 70px; border-radius: 18px; background: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 30px; margin-bottom: 15px; }
+    .empty-project h1 { margin: 0 0 8px; font-size: 24px; }
+    .empty-project p { margin: 0 0 20px; color: #64748b; max-width: 460px; line-height: 1.8; }
+    .empty-project button { border: none; background: #111827; color: #ffffff; border-radius: 10px; padding: 12px 18px; cursor: pointer; font-family: inherit; font-weight: 800; }
 
-    /* ==============================================
-       Back
-    ============================================== */
+    /* Back button — far left */
+
+    .back-row {
+        display: flex;
+        justify-content: flex-end; /* RTL: flex-end = far left */
+        margin-bottom: 12px;
+    }
 
     .back-button {
-        border: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        border: none;
         background: transparent;
         color: #64748b;
+        padding: 4px 0;
         cursor: pointer;
-        padding: 8px 0;
-        margin-bottom: 18px;
+        font-family: inherit;
         font-size: 13px;
         font-weight: 800;
     }
 
-    .back-button:hover {
-        color: #111827;
-    }
+    .back-button:hover { color: #111827; }
 
+    .back-button span:last-child { font-size: 17px; line-height: 1; }
 
-    /* ==============================================
-       Header
-    ============================================== */
-
-    .project-header {
+    .details-header {
         display: flex;
-        align-items: center;
         justify-content: space-between;
-        gap: 25px;
-        background: #ffffff;
-        border: 1px solid #e8edf4;
-        border-radius: 20px;
-        padding: 25px;
-        margin-bottom: 18px;
-        box-shadow:
-            0 8px 28px
-            rgba(
-                15,
-                23,
-                42,
-                0.035
-            );
+        align-items: flex-start;
+        gap: 20px;
+        margin-bottom: 25px;
     }
 
-    .project-header-main {
-        display: flex;
-        align-items: center;
-        gap: 16px;
-        min-width: 0;
-    }
-
-    .project-icon {
-        width: 58px;
-        height: 58px;
-        border-radius: 16px;
-        background: #f1f5f9;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 27px;
-        flex-shrink: 0;
-    }
-
-    .project-kicker {
-        color: #94a3b8;
-        font-size: 10px;
-        font-weight: 900;
-        letter-spacing: 1.5px;
-        margin-bottom: 5px;
-    }
-
-    .project-header h1 {
-        margin: 0;
-        font-size: 28px;
-        font-weight: 900;
-        color: #111827;
-    }
-
-    .header-meta {
+    .title-row {
         display: flex;
         align-items: center;
         gap: 15px;
-        flex-wrap: wrap;
-        margin-top: 10px;
-        color: #64748b;
-        font-size: 11px;
     }
 
-    .assignment-card {
-        min-width: 190px;
-        border: 1px solid #e2e8f0;
-        border-radius: 13px;
-        padding: 13px 16px;
-        background: #f8fafc;
-    }
-
-    .assignment-card span {
-        display: block;
-        color: #94a3b8;
-        font-size: 10px;
-        margin-bottom: 5px;
-    }
-
-    .assignment-card strong {
-        color: #334155;
-        font-size: 13px;
-    }
-
-
-    /* ==============================================
-       Status
-    ============================================== */
-
-    .status-badge {
-        display: inline-flex;
+    .project-title-icon {
+        width: 57px;
+        height: 57px;
+        border-radius: 15px;
+        display: flex;
         align-items: center;
         justify-content: center;
-        border-radius: 999px;
-        padding: 5px 10px;
-        font-size: 10px;
+        background: #eef2ff;
+        font-size: 26px;
+        flex-shrink: 0;
+    }
+
+    .title-row h1 {
+        margin: 0 0 4px;
+        font-size: 29px;
         font-weight: 900;
-        white-space: nowrap;
+        letter-spacing: -0.5px;
     }
 
-    .status-completed {
-        background: #dcfce7;
-        color: #166534;
+    .project-id {
+        direction: ltr;
+        display: block;
+        color: #94a3b8;
+        font-family: monospace;
+        font-size: 10px;
     }
 
-    .status-progress {
-        background: #dbeafe;
-        color: #1d4ed8;
+    .role-card {
+        min-width: 190px;
+        padding: 12px 16px;
+        border: 1px solid #e2e8f0;
+        border-radius: 13px;
+        background: #ffffff;
     }
 
-    .status-pending {
-        background: #fef3c7;
-        color: #92400e;
+    .role-card span {
+        display: block;
+        margin-bottom: 5px;
+        color: #94a3b8;
+        font-size: 10px;
+        font-weight: 700;
     }
 
-    .status-default {
-        background: #f1f5f9;
-        color: #475569;
-    }
-
-
-    /* ==============================================
-       Alerts
-    ============================================== */
+    .role-card strong { color: #334155; font-size: 13px; }
 
     .alert {
         display: flex;
         align-items: center;
         gap: 10px;
-        padding: 13px 15px;
+        padding: 14px 16px;
+        margin-bottom: 20px;
         border-radius: 12px;
-        margin-bottom: 16px;
         font-size: 13px;
-    }
-
-    .alert > div {
-        flex: 1;
+        font-weight: 700;
     }
 
     .alert button {
-        border: 0;
+        margin-right: auto;
+        border: none;
         background: transparent;
+        font-size: 20px;
         cursor: pointer;
-        font-size: 19px;
     }
 
-    .error-alert {
-        background: #fff1f2;
-        border: 1px solid #fecdd3;
-        color: #9f1239;
-    }
+    .error-alert { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .success-alert { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
 
-    .success-alert {
-        background: #f0fdf4;
-        border: 1px solid #bbf7d0;
-        color: #166534;
-    }
-
-
-    /* ==============================================
-       Tabs
-    ============================================== */
-
-    .tabs {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        padding: 5px;
-        background: #e9eef5;
-        border-radius: 12px;
-        margin-bottom: 18px;
-        overflow-x: auto;
-    }
-
-    .tabs button {
-        border: 0;
-        background: transparent;
-        color: #64748b;
-        cursor: pointer;
-        padding: 10px 17px;
-        border-radius: 9px;
-        font-size: 12px;
-        font-weight: 800;
-        white-space: nowrap;
-    }
-
-    .tabs button:hover {
-        color: #334155;
-    }
-
-    .tabs button.active {
-        background: #ffffff;
-        color: #111827;
-        box-shadow:
-            0 2px 7px
-            rgba(
-                15,
-                23,
-                42,
-                0.08
-            );
-    }
-
-    .tabs button span {
-        margin-right: 5px;
-        padding: 2px 6px;
-        border-radius: 999px;
-        background: #e2e8f0;
-        font-size: 9px;
-    }
-
-
-    /* ==============================================
-       Content
-    ============================================== */
-
-    .tab-content {
-        animation: fadeIn 0.18s ease;
-    }
-
-    @keyframes fadeIn {
-        from {
-            opacity: 0;
-            transform: translateY(4px);
-        }
-
-        to {
-            opacity: 1;
-            transform: translateY(0);
-        }
-    }
-
-    .two-column {
+    .details-grid {
         display: grid;
-        grid-template-columns:
-            minmax(0, 1.2fr)
-            minmax(320px, 0.8fr);
-        gap: 18px;
-        margin-bottom: 18px;
+        grid-template-columns: minmax(0, 1.55fr) minmax(310px, 0.75fr);
+        gap: 22px;
+        align-items: start;
     }
 
-    .panel {
+    .main-card,
+    .side-card,
+    .files-card,
+    .cp-card {
         background: #ffffff;
-        border: 1px solid #e8edf4;
+        border: 1px solid #e2e8f0;
         border-radius: 18px;
-        padding: 23px;
-        margin-bottom: 18px;
-        box-shadow:
-            0 8px 28px
-            rgba(
-                15,
-                23,
-                42,
-                0.035
-            );
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.045);
     }
 
-    .panel:last-child {
-        margin-bottom: 0;
-    }
+    .main-card { padding: 24px; }
 
-    .panel-header {
+    .card-header {
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
-        gap: 20px;
-        margin-bottom: 20px;
+        gap: 15px;
+        margin-bottom: 24px;
     }
 
-    .panel-header h2 {
-        margin: 0;
-        font-size: 19px;
-        font-weight: 900;
-        color: #111827;
+    .card-header h2 { margin: 0 0 5px; font-size: 20px; font-weight: 900; }
+
+    .card-header p { margin: 0; color: #64748b; font-size: 12px; line-height: 1.7; }
+
+    .details-content {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 13px;
     }
 
-    .panel-header p {
-        margin: 6px 0 0;
-        color: #64748b;
-        font-size: 12px;
-        line-height: 1.7;
+    .info-item {
+        min-width: 0;
+        padding: 13px;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        background: #f8fafc;
     }
 
+    .info-item.full { grid-column: 1 / -1; }
 
-    /* ==============================================
-       Details
-    ============================================== */
-
-    .details-list {
-        display: flex;
-        flex-direction: column;
-        gap: 18px;
-    }
-
-    .detail-item {
-        border-bottom: 1px solid #eef2f7;
-        padding-bottom: 15px;
-    }
-
-    .detail-item:last-child {
-        border-bottom: 0;
-        padding-bottom: 0;
-    }
-
-    .detail-item > span {
+    .info-item > span {
         display: block;
+        margin-bottom: 6px;
         color: #94a3b8;
         font-size: 10px;
         font-weight: 800;
-        margin-bottom: 6px;
     }
 
-    .detail-item strong {
+    .info-item strong {
         display: block;
         color: #334155;
         font-size: 13px;
+        line-height: 1.7;
+        overflow-wrap: anywhere;
     }
 
-    .detail-item p {
+    .info-item p {
         margin: 0;
-        color: #64748b;
-        font-size: 12px;
+        color: #475569;
+        font-size: 13px;
         line-height: 1.8;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
     }
 
+    .brief-item p { margin-bottom: 8px; }
 
-    /* ==============================================
-       Status Panel
-    ============================================== */
+    .brief-link {
+        display: block;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-align: left;
+        color: #1d4ed8;
+        font-size: 13px;
+        font-weight: 700;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        cursor: pointer;
+    }
 
-    .large-status {
-        padding: 25px;
-        border-radius: 14px;
-        background: #f8fafc;
-        text-align: center;
+    .brief-link:hover { color: #1e40af; }
+
+    .side-column { display: flex; flex-direction: column; gap: 17px; }
+
+    .side-card { padding: 19px; }
+
+    .side-card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
         margin-bottom: 15px;
     }
 
-    .large-status .status-badge {
-        font-size: 13px;
-        padding: 8px 17px;
-    }
+    .side-card-header h2 { margin: 0; font-size: 15px; font-weight: 900; }
 
-    .status-actions {
-        display: flex;
-        gap: 8px;
-        margin-bottom: 20px;
-    }
+    .status-display { margin-bottom: 13px; }
 
-    .status-actions button {
-        flex: 1;
-        border: 1px solid #e2e8f0;
-        background: #ffffff;
-        color: #64748b;
-        border-radius: 9px;
-        padding: 10px;
-        cursor: pointer;
-        font-size: 11px;
-        font-weight: 800;
-    }
-
-    .status-actions button:hover {
-        background: #f8fafc;
-    }
-
-    .status-actions button.selected {
-        background: #111827;
-        color: #ffffff;
-        border-color: #111827;
-    }
-
-    .date-grid {
-        display: grid;
-        grid-template-columns:
-            repeat(
-                2,
-                minmax(0, 1fr)
-            );
-        gap: 10px;
-    }
-
-    .date-grid > div {
-        padding: 12px;
-        background: #f8fafc;
-        border-radius: 10px;
-    }
-
-    .date-grid span {
-        display: block;
-        color: #94a3b8;
-        font-size: 9px;
-        margin-bottom: 5px;
-    }
-
-    .date-grid strong {
-        color: #334155;
-        font-size: 11px;
-    }
-
-
-    /* ==============================================
-       People
-    ============================================== */
-
-    .people-grid {
-        display: grid;
-        grid-template-columns:
-            repeat(
-                2,
-                minmax(0, 1fr)
-            );
-        gap: 12px;
-    }
-
-    .person-card {
+    .big-status {
         display: flex;
         align-items: center;
-        gap: 12px;
-        border: 1px solid #e8edf4;
-        border-radius: 13px;
-        padding: 13px;
+        justify-content: center;
+        min-height: 53px;
+        border-radius: 12px;
+        font-size: 13px;
+        font-weight: 900;
     }
 
-    .person-avatar {
-        width: 42px;
-        height: 42px;
-        flex-shrink: 0;
+    .big-status.completed { background: #dcfce7; color: #166534; }
+    .big-status.progress { background: #fef3c7; color: #92400e; }
+    .big-status.pending { background: #e2e8f0; color: #475569; }
+
+    .permission-note {
+        display: block;
+        margin: 0;
+        color: #94a3b8;
+        font-size: 11px;
+        line-height: 1.8;
+        text-align: center;
+    }
+
+    .person-row { display: flex; align-items: center; gap: 11px; padding: 11px 0; }
+    .person-row + .person-row { border-top: 1px solid #e2e8f0; }
+
+    .person-icon {
+        width: 39px;
+        height: 39px;
         border-radius: 11px;
-        background: #f1f5f9;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 19px;
+        font-size: 17px;
+        flex-shrink: 0;
     }
 
-    .person-card span {
+    .person-icon.designer { background: #ede9fe; }
+    .person-icon.presenter { background: #dbeafe; }
+
+    .person-info { min-width: 0; }
+
+    .person-info span {
         display: block;
+        margin-bottom: 3px;
         color: #94a3b8;
-        font-size: 10px;
-        margin-bottom: 4px;
+        font-size: 9px;
+        font-weight: 700;
     }
 
-    .person-card strong {
+    .person-info strong {
         display: block;
         color: #334155;
         font-size: 12px;
-    }
-
-
-    /* ==============================================
-       Checkpoints
-    ============================================== */
-
-    .checkpoint-progress {
-        text-align: center;
-        padding: 8px 14px;
-        border-radius: 10px;
-        background: #f8fafc;
-    }
-
-    .checkpoint-progress strong {
-        display: block;
-        font-size: 16px;
-        font-weight: 900;
-    }
-
-    .checkpoint-progress span {
-        color: #94a3b8;
-        font-size: 9px;
-    }
-
-    .checkpoints-list {
-        border: 1px solid #e8edf4;
-        border-radius: 14px;
         overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 210px;
     }
 
-    .checkpoint-item {
-        display: flex;
-        align-items: center;
-        gap: 13px;
-        padding: 15px;
-        border-bottom: 1px solid #eef2f7;
-        transition: 0.2s;
-    }
+    /* =============================================
+       Upload button (hidden file input, any type)
+    ============================================= */
 
-    .checkpoint-item:last-child {
-        border-bottom: 0;
-    }
-
-    .checkpoint-item.completed {
-        background: #f8fafc;
-    }
-
-    .checkpoint-check {
-        width: 28px;
-        height: 28px;
-        flex-shrink: 0;
-        border-radius: 8px;
-        border: 2px solid #cbd5e1;
-        background: #ffffff;
-        color: #ffffff;
-        cursor: pointer;
-        font-weight: 900;
-        display: flex;
+    .upload-button {
+        display: inline-flex;
         align-items: center;
         justify-content: center;
-    }
-
-    .checkpoint-item.completed
-        .checkpoint-check {
-        background: #166534;
-        border-color: #166534;
-    }
-
-    .checkpoint-content {
-        flex: 1;
-        min-width: 0;
-    }
-
-    .checkpoint-title-row {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-wrap: wrap;
-    }
-
-    .checkpoint-title-row h3 {
-        margin: 0;
-        font-size: 13px;
-        font-weight: 900;
-        color: #334155;
-    }
-
-    .completed-label {
-        color: #166534;
-        background: #dcfce7;
-        padding: 3px 7px;
-        border-radius: 999px;
-        font-size: 8px;
-        font-weight: 900;
-    }
-
-    .checkpoint-content p {
-        margin: 5px 0 0;
-        color: #64748b;
-        font-size: 11px;
-        line-height: 1.7;
-    }
-
-    .checkpoint-file {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        margin-top: 8px;
-        flex-wrap: wrap;
-    }
-
-    .checkpoint-file a {
-        color: #2563eb;
-        text-decoration: none;
-        font-size: 10px;
-        font-weight: 800;
-    }
-
-    .checkpoint-file a:hover {
-        text-decoration: underline;
-    }
-
-    .checkpoint-file span {
-        color: #94a3b8;
-        font-size: 9px;
-    }
-
-    .edit-checkpoint {
-        border: 1px solid #e2e8f0;
-        background: #ffffff;
-        color: #475569;
-        border-radius: 8px;
-        padding: 7px 10px;
-        cursor: pointer;
-        font-size: 10px;
-        font-weight: 800;
-        flex-shrink: 0;
-    }
-
-    .edit-checkpoint:hover {
-        background: #f8fafc;
-    }
-
-
-    /* ==============================================
-       Empty
-    ============================================== */
-
-    .empty-inline {
-        text-align: center;
-        padding: 50px 20px;
-        background: #fafbfd;
-        border: 1px dashed #dbe3ed;
-        border-radius: 13px;
-    }
-
-    .empty-inline > div {
-        width: 55px;
-        height: 55px;
-        margin: 0 auto 12px;
-        border-radius: 16px;
-        background: #f1f5f9;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 25px;
-    }
-
-    .empty-inline h3 {
-        margin: 0;
-        font-size: 15px;
-    }
-
-    .empty-inline p {
-        margin: 6px 0 0;
-        color: #64748b;
-        font-size: 11px;
-    }
-
-
-    /* ==============================================
-       Forms
-    ============================================== */
-
-    .form-grid {
-        display: grid;
-        grid-template-columns:
-            repeat(
-                2,
-                minmax(0, 1fr)
-            );
-        gap: 15px;
-    }
-
-    .form-group {
-        display: flex;
-        flex-direction: column;
-        gap: 7px;
-    }
-
-    .form-group.full {
-        grid-column: 1 / -1;
-    }
-
-    .form-group label {
-        color: #475569;
-        font-size: 11px;
-        font-weight: 800;
-    }
-
-    .form-group input,
-    .form-group select,
-    .form-group textarea {
-        width: 100%;
-        border: 1px solid #dfe6ef;
-        border-radius: 9px;
-        padding: 11px 12px;
-        outline: 0;
-        background: #ffffff;
-        color: #334155;
-        font-size: 12px;
-        font-family: inherit;
-        transition: 0.2s;
-    }
-
-    .form-group input:focus,
-    .form-group select:focus,
-    .form-group textarea:focus {
-        border-color: #94a3b8;
-        box-shadow:
-            0 0 0 3px
-            rgba(
-                148,
-                163,
-                184,
-                0.15
-            );
-    }
-
-    .form-group textarea {
-        resize: vertical;
-        line-height: 1.7;
-    }
-
-    .form-actions {
-        display: flex;
-        justify-content: flex-start;
-        margin-top: 18px;
-    }
-
-    .form-actions button {
-        border: 0;
+        gap: 6px;
+        min-height: 40px;
+        padding: 0 16px;
+        border: 1px solid #111827;
+        border-radius: 10px;
         background: #111827;
         color: #ffffff;
-        border-radius: 9px;
-        padding: 11px 18px;
-        cursor: pointer;
+        font-family: inherit;
         font-size: 12px;
         font-weight: 800;
-    }
-
-    .form-actions button:disabled {
-        opacity: 0.6;
-        cursor: not-allowed;
-    }
-
-    .quick-status {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        flex-wrap: wrap;
-        margin-top: 20px;
-        padding-top: 18px;
-        border-top: 1px solid #eef2f7;
-    }
-
-    .quick-status > span {
-        color: #94a3b8;
-        font-size: 10px;
-        margin-left: 5px;
-    }
-
-    .quick-status button {
-        border: 1px solid #e2e8f0;
-        background: #ffffff;
-        color: #475569;
-        border-radius: 8px;
-        padding: 7px 10px;
         cursor: pointer;
-        font-size: 10px;
-        font-weight: 800;
+        text-align: center;
+        transition: background 0.2s ease, transform 0.2s ease;
     }
 
-    .quick-status button:hover {
-        background: #f8fafc;
-    }
+    .upload-button input { display: none; }
 
-    .assignment-label {
-        color: #475569;
-        background: #f1f5f9;
-        border-radius: 999px;
-        padding: 6px 10px;
-        font-size: 9px;
-        font-weight: 900;
-    }
+    .upload-button:hover { background: #000000; transform: translateY(-1px); }
 
-    .presentation-status {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-top: 18px;
-        padding: 13px;
-        background: #f8fafc;
-        border-radius: 10px;
-        font-size: 11px;
-    }
+    .upload-button.wide { width: 100%; min-height: 44px; }
 
-    .presentation-status span {
-        color: #94a3b8;
-    }
+    .upload-button.is-busy { opacity: 0.6; cursor: progress; pointer-events: none; }
 
-    .presentation-status strong {
-        color: #334155;
-    }
+    /* =============================================
+       Checkpoints
+    ============================================= */
 
+    .cp-card { margin-top: 22px; padding: 23px; }
 
-    /* ==============================================
-       Modal
-    ============================================== */
-
-    .modal-overlay {
-        position: fixed;
-        inset: 0;
-        z-index: 9999;
-        background: rgba(
-            15,
-            23,
-            42,
-            0.48
-        );
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 20px;
-    }
-
-    .modal {
-        width: min(
-            550px,
-            100%
-        );
-        max-height: calc(
-            100vh - 40px
-        );
-        overflow-y: auto;
-        background: #ffffff;
-        border-radius: 18px;
-        padding: 22px;
-        box-shadow:
-            0 25px 70px
-            rgba(
-                15,
-                23,
-                42,
-                0.25
-            );
-    }
-
-    .modal-header {
+    .cp-card-header {
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
         gap: 15px;
-        margin-bottom: 20px;
-    }
-
-    .modal-header h2 {
-        margin: 0;
-        font-size: 19px;
-        font-weight: 900;
-    }
-
-    .modal-header p {
-        margin: 5px 0 0;
-        color: #64748b;
-        font-size: 11px;
-    }
-
-    .modal-header > button {
-        width: 32px;
-        height: 32px;
-        border: 0;
-        border-radius: 8px;
-        background: #f1f5f9;
-        cursor: pointer;
-        font-size: 20px;
-        color: #64748b;
-    }
-
-    .modal .form-group {
         margin-bottom: 14px;
     }
 
-    .modal-actions {
-        display: flex;
-        justify-content: flex-start;
-        gap: 8px;
-        margin-top: 20px;
-    }
+    .cp-card-header h2 { margin: 0 0 5px; font-size: 19px; font-weight: 900; direction: ltr; text-align: right; }
+    .cp-card-header p { margin: 0; color: #64748b; font-size: 12px; }
 
-    .cancel-button,
-    .save-button {
-        border: 0;
-        border-radius: 9px;
-        padding: 10px 17px;
-        cursor: pointer;
-        font-size: 11px;
-        font-weight: 800;
-    }
-
-    .cancel-button {
+    .cp-counter {
+        padding: 6px 11px;
+        border-radius: 999px;
         background: #f1f5f9;
         color: #475569;
+        font-size: 11px;
+        font-weight: 900;
+        direction: ltr;
+        white-space: nowrap;
     }
 
-    .save-button {
-        background: #111827;
-        color: #ffffff;
+    .cp-progress { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+
+    .cp-progress-track {
+        flex: 1;
+        height: 7px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: #e2e8f0;
     }
 
-    .cancel-button:disabled,
-    .save-button:disabled {
-        opacity: 0.6;
-        cursor: not-allowed;
+    .cp-progress-bar {
+        height: 100%;
+        border-radius: inherit;
+        background: #16a34a;
+        transition: width 0.3s ease;
     }
 
+    .cp-progress > span { min-width: 32px; color: #475569; font-size: 11px; font-weight: 900; }
 
-    /* ==============================================
-       Error Page
-    ============================================== */
-
-    .error-page {
-        background: #ffffff;
-        border: 1px solid #e8edf4;
-        border-radius: 20px;
-        padding: 70px 25px;
-        text-align: center;
-        margin-top: 20px;
-    }
-
-    .error-page-icon {
-        width: 70px;
-        height: 70px;
-        margin: 0 auto 18px;
-        border-radius: 20px;
-        background: #f1f5f9;
+    .cp-empty {
+        min-height: 130px;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 30px;
+        padding: 22px;
+        border: 2px dashed #cbd5e1;
+        border-radius: 15px;
+        background: #f8fafc;
+        color: #94a3b8;
+        font-size: 12px;
+        text-align: center;
     }
 
-    .error-page h2 {
-        margin: 0;
-        font-size: 22px;
+    /* Rows: [title | upload | result] — left to right */
+
+    .cp-list { display: flex; flex-direction: column; gap: 14px; }
+
+    .cp-row {
+        direction: ltr;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+        gap: 12px;
+        align-items: stretch;
+    }
+
+    .cp-box {
+        direction: rtl;
+        min-width: 0;
+        min-height: 150px;
+        padding: 14px;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        background: #f8fafc;
+    }
+
+    .cp-title-box {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+    }
+
+    .cp-title-box.state-approved { border-color: #86efac; background: #f0fdf4; }
+    .cp-title-box.state-revision { border-color: #fde68a; background: #fffbeb; }
+
+    .cp-index {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: #111827;
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 900;
+        flex-shrink: 0;
+    }
+
+    .cp-title-box strong {
+        color: #1e293b;
+        font-size: 14px;
+        font-weight: 900;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+    }
+
+    .cp-title-box small { color: #64748b; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+
+    .cp-state {
+        margin-top: auto;
+        padding: 5px 9px;
+        border-radius: 999px;
+        font-size: 10px;
         font-weight: 900;
     }
 
-    .error-page p {
-        color: #64748b;
-        font-size: 13px;
-        margin: 8px auto 20px;
-        max-width: 500px;
-        line-height: 1.8;
+    .cp-state.waiting { background: #e2e8f0; color: #475569; }
+    .cp-state.review { background: #dbeafe; color: #1d4ed8; }
+    .cp-state.revision { background: #fef3c7; color: #92400e; }
+    .cp-state.approved { background: #dcfce7; color: #166534; }
+
+    .cp-design-box {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 10px;
+        background: #ffffff;
+        border-style: dashed;
+        overflow: hidden;
     }
 
-    .error-page button {
-        border: 0;
-        background: #111827;
+    .cp-design-box.approved { border: 2px solid #22c55e; border-style: solid; }
+
+    .cp-approved-mark {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        z-index: 2;
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #16a34a;
         color: #ffffff;
+        font-size: 19px;
+        font-weight: 900;
+        box-shadow: 0 4px 12px rgba(22, 163, 74, 0.4);
+    }
+
+    .cp-image-link { display: block; width: 100%; }
+
+    .cp-image-link img {
+        display: block;
+        width: 100%;
+        max-height: 220px;
+        object-fit: contain;
         border-radius: 9px;
-        padding: 11px 18px;
-        cursor: pointer;
+    }
+
+    .cp-file-link {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        max-width: 100%;
+        padding: 8px;
+        text-align: center;
+        text-decoration: none;
+        color: #334155;
+    }
+
+    .cp-file-link > span { font-size: 30px; }
+    .cp-file-link strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+    .cp-file-link small { color: #1d4ed8; font-size: 11px; font-weight: 800; }
+    .cp-file-link:hover small { text-decoration: underline; }
+
+    .cp-design-empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 7px;
+        color: #94a3b8;
+        text-align: center;
+    }
+
+    .cp-design-empty span { font-size: 28px; opacity: 0.7; }
+    .cp-design-empty small { font-size: 11px; line-height: 1.6; }
+
+    /* Result box (right): waiting / Done / comment */
+
+    .cp-result-box {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .cp-result-box.result-approved { border: 2px solid #16a34a; background: #dcfce7; }
+    .cp-result-box.result-revision { border-color: #fde68a; background: #fffbeb; align-items: stretch; justify-content: flex-start; }
+
+    .cp-result-done,
+    .cp-result-wait {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        text-align: center;
+    }
+
+    .cp-result-done b {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #16a34a;
+        color: #ffffff;
+        font-size: 24px;
+    }
+
+    .cp-result-done strong { color: #166534; font-size: 20px; font-weight: 900; direction: ltr; }
+    .cp-result-done small { color: #15803d; font-size: 11px; font-weight: 700; }
+
+    .cp-result-wait b { font-size: 30px; }
+    .cp-result-wait strong { color: #475569; font-size: 13px; font-weight: 900; }
+    .cp-result-wait small { color: #94a3b8; font-size: 11px; line-height: 1.6; }
+
+    .cp-result-edit {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .cp-result-title {
+        align-self: flex-start;
+        padding: 5px 10px;
+        border-radius: 999px;
+        background: #fef3c7;
+        color: #92400e;
+        font-size: 10px;
+        font-weight: 900;
+    }
+
+    .cp-comment {
+        padding: 10px 11px;
+        border: 1px solid #fde68a;
+        border-radius: 10px;
+        background: #ffffff;
+    }
+
+    .cp-comment span {
+        display: block;
+        margin-bottom: 4px;
+        color: #92400e;
+        font-size: 10px;
+        font-weight: 900;
+    }
+
+    .cp-comment p {
+        margin: 0;
+        color: #78350f;
+        font-size: 12px;
+        line-height: 1.7;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    /* =============================================
+       Files
+    ============================================= */
+
+    .files-card { margin-top: 22px; padding: 23px; }
+
+    .section-title-block { margin-bottom: 17px; }
+    .section-title-block h2 { margin: 0 0 5px; font-size: 19px; font-weight: 900; }
+    .section-title-block p { margin: 0; color: #64748b; font-size: 12px; }
+
+    .files-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+    }
+
+    .file-field {
+        min-width: 0;
+        padding: 15px;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        background: #f8fafc;
+    }
+
+    .file-field-head { display: flex; align-items: center; gap: 12px; margin-bottom: 13px; }
+
+    .file-field-head > div:nth-child(2) { flex: 1; min-width: 0; }
+
+    .file-icon {
+        width: 43px;
+        height: 43px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 11px;
+        background: #ede9fe;
+        font-size: 19px;
+        flex-shrink: 0;
+    }
+
+    .file-icon.presentation-file { background: #dbeafe; }
+
+    .file-field-head span {
+        display: block;
+        margin-bottom: 3px;
+        color: #94a3b8;
+        font-size: 10px;
+        font-weight: 800;
+        direction: ltr;
+        text-align: right;
+    }
+
+    .file-field-head strong { display: block; color: #334155; font-size: 13px; }
+
+    .file-status {
+        padding: 5px 10px;
+        border-radius: 999px;
+        background: #e2e8f0;
+        color: #475569;
+        font-size: 10px;
+        font-style: normal;
+        font-weight: 900;
+        white-space: nowrap;
+    }
+
+    .file-status.ok { background: #dcfce7; color: #166534; }
+
+    .file-field-body { display: flex; flex-direction: column; gap: 10px; }
+
+    .file-preview {
+        display: block;
+        border: 1px solid #e2e8f0;
+        border-radius: 11px;
+        background: #ffffff;
+        overflow: hidden;
+    }
+
+    .file-preview img {
+        display: block;
+        width: 100%;
+        max-height: 240px;
+        object-fit: contain;
+    }
+
+    .file-open {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: 10px;
+        background: #334155;
+        color: #ffffff;
+        text-decoration: none;
         font-size: 12px;
         font-weight: 800;
     }
 
+    .file-open span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-open:hover { background: #1e293b; }
+    .file-open b { font-size: 15px; flex-shrink: 0; }
 
-    /* ==============================================
-       Responsive
-    ============================================== */
+    .file-empty {
+        padding: 22px 14px;
+        border: 1px dashed #cbd5e1;
+        border-radius: 11px;
+        background: #ffffff;
+        color: #94a3b8;
+        font-size: 11px;
+        line-height: 1.8;
+        text-align: center;
+    }
 
-    @media (
-        max-width: 900px
-    ) {
-        .project-header {
-            flex-direction: column;
-            align-items: stretch;
-        }
+    .file-note {
+        padding: 11px 12px;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        background: #ffffff;
+    }
 
-        .assignment-card {
-            min-width: 0;
-        }
+    .file-note span {
+        display: block;
+        margin-bottom: 4px;
+        color: #94a3b8;
+        font-size: 10px;
+        font-weight: 800;
+        direction: ltr;
+        text-align: right;
+    }
 
-        .two-column {
-            grid-template-columns: 1fr;
-        }
+    .file-note p {
+        margin: 0;
+        color: #475569;
+        font-size: 12px;
+        line-height: 1.8;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
 
-        .people-grid {
-            grid-template-columns: 1fr;
+    .note-box { display: flex; flex-direction: column; gap: 7px; }
+
+    .note-box label { color: #475569; font-size: 11px; font-weight: 800; }
+
+    .note-box textarea {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        background: #ffffff;
+        color: #1e293b;
+        font-family: inherit;
+        font-size: 12px;
+        line-height: 1.7;
+        resize: vertical;
+        outline: none;
+    }
+
+    .note-box textarea:focus { border-color: #64748b; }
+
+    .note-box button {
+        align-self: flex-start;
+        min-height: 38px;
+        padding: 0 16px;
+        border: 1px solid #cbd5e1;
+        border-radius: 9px;
+        background: #ffffff;
+        color: #334155;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 800;
+        cursor: pointer;
+    }
+
+    .note-box button:hover { background: #f1f5f9; }
+    .note-box button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    /* Responsive */
+
+    @media (max-width: 950px) {
+        .details-grid { grid-template-columns: 1fr; }
+
+        .side-column {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
         }
     }
 
+    @media (max-width: 800px) {
+        .cp-row { grid-template-columns: 1fr; }
+        .cp-box { min-height: 0; }
+        .cp-design-box { min-height: 130px; }
+    }
 
-    @media (
-        max-width: 650px
-    ) {
-        .project-container {
-            width:
-                calc(
-                    100% - 24px
-                );
-
-            padding-top: 95px;
+    @media (max-width: 700px) {
+        .details-container {
+            width: min(calc(100% - 24px), 1250px);
+            padding-top: 90px;
         }
 
-        .project-header {
-            padding: 18px;
-        }
+        .details-header { flex-direction: column; }
+        .role-card { width: 100%; min-width: 0; }
+        .title-row h1 { font-size: 24px; }
 
-        .project-header-main {
-            align-items: flex-start;
-        }
+        .details-content,
+        .files-grid,
+        .side-column { grid-template-columns: 1fr; }
+    }
 
-        .project-header h1 {
-            font-size: 22px;
-        }
-
-        .header-meta {
-            flex-direction: column;
-            align-items: flex-start;
-            gap: 7px;
-        }
-
-        .panel {
-            padding: 17px;
-        }
-
-        .form-grid {
-            grid-template-columns: 1fr;
-        }
-
-        .form-group.full {
-            grid-column: auto;
-        }
-
-        .checkpoint-item {
-            align-items: flex-start;
-        }
-
-        .edit-checkpoint {
-            align-self: center;
-        }
-
-        .date-grid {
-            grid-template-columns: 1fr;
-        }
-
-        .tabs button {
-            padding: 9px 13px;
-        }
+    @media (max-width: 450px) {
+        .main-card,
+        .files-card,
+        .cp-card,
+        .side-card { padding: 17px; }
     }
 
 `;
