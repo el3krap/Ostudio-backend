@@ -24,10 +24,8 @@ import * as designerService from '../../services/designerService';
 
 import {
     getMyProject,
-    getProjectCheckpoints,
     updateCheckpoint,
     updateRender,
-    getPresentation,
     updatePresentation
 } from '../../services/designerService';
 
@@ -130,6 +128,16 @@ function getProjectName(project) {
     );
 }
 
+function getPersonName(value, fallback) {
+    if (!value) return fallback;
+
+    if (typeof value === 'object') {
+        return value.name || value.displayName || value.email || fallback;
+    }
+
+    return fallback;
+}
+
 function formatDate(value) {
     if (!value) return 'غير محدد';
 
@@ -149,20 +157,7 @@ function normalizeStatus(status) {
         return 'completed';
     }
 
-    if (status === 'pending') {
-        return 'pending';
-    }
-
     return 'in-progress';
-}
-
-function getStatusLabel(status) {
-    const normalized = normalizeStatus(status);
-
-    if (normalized === 'completed') return '✓ مكتمل';
-    if (normalized === 'pending') return '⏳ معلق';
-
-    return '↻ قيد التنفيذ';
 }
 
 function isUrl(value) {
@@ -177,9 +172,7 @@ function isImageFile(url, name) {
     return pattern.test(String(name || '')) || pattern.test(String(url || ''));
 }
 
-/**
- * يفصل رابط ملف الـ Brief عن نصه.
- */
+/** يفصل رابط ملف الـ Brief عن نصه. */
 function getBriefInfo(project) {
     const brief = String(project?.brief || '').trim();
 
@@ -196,8 +189,8 @@ function getBriefInfo(project) {
 
 function getCheckpointId(checkpoint) {
     return (
-        checkpoint?.id ||
         checkpoint?._id ||
+        checkpoint?.id ||
         checkpoint?.checkpointId ||
         ''
     );
@@ -212,10 +205,9 @@ function getCheckpointFile(checkpoint) {
 
 function isCheckpointApproved(checkpoint) {
     return (
+        checkpoint?.reviewStatus === 'approved' ||
         checkpoint?.status === 'approved' ||
-        checkpoint?.isCompleted === true ||
-        checkpoint?.completed === true ||
-        checkpoint?.completion === true
+        checkpoint?.isCompleted === true
     );
 }
 
@@ -223,7 +215,12 @@ function isCheckpointApproved(checkpoint) {
 function getCheckpointState(checkpoint) {
     if (isCheckpointApproved(checkpoint)) return 'approved';
 
-    if (checkpoint?.status === 'revision_requested') return 'revision';
+    if (
+        checkpoint?.reviewStatus === 'revision_requested' ||
+        checkpoint?.status === 'revision_requested'
+    ) {
+        return 'revision';
+    }
 
     if (getCheckpointFile(checkpoint).url) return 'review';
 
@@ -237,30 +234,42 @@ const CHECKPOINT_STATE_LABELS = {
     waiting: 'بانتظار رفع ملفك'
 };
 
+function sameUser(user, person, legacyId) {
+    if (!user) return false;
+
+    const userIds = [getId(user), user?.mongoId, user?.firebaseUid]
+        .filter(Boolean)
+        .map(String);
+
+    const personIds = [
+        getId(person),
+        person?.firebaseUid,
+        legacyId
+    ]
+        .filter(Boolean)
+        .map(String);
+
+    if (userIds.some((id) => personIds.includes(id))) return true;
+
+    const userEmail = String(user?.email || '').toLowerCase();
+    const personEmail = String(person?.email || '').toLowerCase();
+
+    return Boolean(userEmail && personEmail && userEmail === personEmail);
+}
+
 function getAssignmentType(project, user) {
     if (!project || !user) return 'assigned';
 
-    const userId = getId(user) || user?.firebaseUid;
-
-    const mainDesigner = project?.assignedDesigner;
-    const presenter = project?.assignedPresenter;
-
-    const mainDesignerId =
-        project?.assignedDesignerId ||
-        getId(mainDesigner) ||
-        mainDesigner?.firebaseUid;
-
-    const presenterId =
-        project?.assignedPresenterId ||
-        getId(presenter) ||
-        presenter?.firebaseUid;
-
-    const isMain = Boolean(
-        userId && mainDesignerId && String(userId) === String(mainDesignerId)
+    const isMain = sameUser(
+        user,
+        project?.assignedDesigner,
+        project?.assignedDesignerId
     );
 
-    const isPresenter = Boolean(
-        userId && presenterId && String(userId) === String(presenterId)
+    const isPresenter = sameUser(
+        user,
+        project?.assignedPresenter,
+        project?.assignedPresenterId
     );
 
     if (isMain && isPresenter) return 'both';
@@ -281,8 +290,6 @@ export default function DesignerProjectDetails() {
 
     const [user, setUser] = useState(null);
     const [project, setProject] = useState(null);
-    const [checkpoints, setCheckpoints] = useState([]);
-    const [presentation, setPresentation] = useState(null);
 
     const [loading, setLoading] = useState(true);
 
@@ -313,92 +320,59 @@ export default function DesignerProjectDetails() {
 
     /* =====================================================
        Load Project
+       - كل البيانات (الـ checkpoints, render, presentation)
+         بتيجي من طلب المشروع الواحد.
+       - لا نوجّه لصفحة الدخول إلا عند 401 فقط.
     ===================================================== */
 
-    const loadProject = useCallback(async () => {
-        try {
-            setLoading(true);
-            setError('');
-            setSuccess('');
-
-            const currentUser = await verifyUser();
-
-            if (!currentUser) return;
-
-            if (!projectId) {
-                setError('معرف المشروع غير موجود.');
-                return;
-            }
-
-            const [projectData, checkpointsResponse] = await Promise.all([
-                getMyProject(projectId),
-                getProjectCheckpoints(projectId)
-            ]);
-
-            if (!projectData) {
-                setError('لم يتم العثور على المشروع.');
-                return;
-            }
-
-            setProject(projectData);
-
-            setCheckpoints(
-                Array.isArray(checkpointsResponse) ? checkpointsResponse : []
-            );
-
-            setPresenterNote(projectData?.presenterNote || '');
-
-            /*
-             * Presentation is optional.
-             * If the endpoint is not available or the Designer is not
-             * the presenter, the main project data remains usable.
-             */
+    const loadProject = useCallback(
+        async ({ silent = false } = {}) => {
             try {
-                const presentationResponse = await getPresentation(projectId);
+                if (!silent) setLoading(true);
 
-                setPresentation(presentationResponse);
+                setError('');
 
-                if (presentationResponse) {
-                    setPresenterNote(
-                        (previous) =>
-                            presentationResponse?.presenterNote ?? previous
-                    );
+                const currentUser = await verifyUser();
 
-                    setProject((previous) =>
-                        previous
-                            ? {
-                                ...previous,
-                                presentationFileLink:
-                                    presentationResponse?.presentationFileLink ??
-                                    previous.presentationFileLink,
-                                presentationFileName:
-                                    presentationResponse?.presentationFileName ??
-                                    previous.presentationFileName
-                            }
-                            : previous
-                    );
+                if (!currentUser) return;
+
+                if (!projectId) {
+                    setProject(null);
+                    return;
                 }
-            } catch (presentationError) {
-                console.warn(
-                    'Presentation data could not be loaded:',
-                    presentationError
-                );
 
-                setPresentation(null);
+                const projectData = await getMyProject(projectId);
+
+                if (!projectData || typeof projectData !== 'object') {
+                    setProject(null);
+                    return;
+                }
+
+                setProject(projectData);
+
+                if (!silent) {
+                    setPresenterNote(projectData?.presenterNote || '');
+                }
+            } catch (err) {
+                console.error('Designer Project Details Error:', err);
+
+                if (err?.status === 401) {
+                    navigate('/login', { replace: true });
+                    return;
+                }
+
+                if (err?.status === 403 || err?.status === 404) {
+                    setProject(null);
+                    return;
+                }
+
+                setError(err?.message || 'حدث خطأ أثناء تحميل المشروع.');
+            } finally {
+                if (!silent) setLoading(false);
             }
-        } catch (err) {
-            console.error('Designer Project Details Error:', err);
-
-            if (err?.status === 401 || err?.status === 403) {
-                navigate('/login', { replace: true });
-                return;
-            }
-
-            setError(err?.message || 'حدث خطأ أثناء تحميل المشروع.');
-        } finally {
-            setLoading(false);
-        }
-    }, [navigate, projectId, verifyUser]);
+        },
+        [navigate, projectId, verifyUser]
+    );
 
     useEffect(() => {
         loadProject();
@@ -418,6 +392,11 @@ export default function DesignerProjectDetails() {
 
     const canEditPresentation =
         assignmentType === 'presentation' || assignmentType === 'both';
+
+    const checkpoints = useMemo(
+        () => (Array.isArray(project?.checkpoints) ? project.checkpoints : []),
+        [project]
+    );
 
     /* =====================================================
        Checkpoint upload
@@ -444,35 +423,12 @@ export default function DesignerProjectDetails() {
 
             const uploaded = await uploadFileFromDevice(file, 'checkpoints');
 
-            const response = await updateCheckpoint(
-                projectId,
-                checkpointId,
-                {
-                    fileUrl: uploaded.url,
-                    fileName: uploaded.name
-                }
-            );
+            await updateCheckpoint(projectId, checkpointId, {
+                fileUrl: uploaded.url,
+                fileName: uploaded.name
+            });
 
-            const wasRevision = checkpoint?.status === 'revision_requested';
-
-            setCheckpoints((previous) =>
-                previous.map((item) => {
-                    if (String(getCheckpointId(item)) !== String(checkpointId)) {
-                        return item;
-                    }
-
-                    const base = {
-                        ...item,
-                        fileUrl: uploaded.url,
-                        fileName: uploaded.name,
-                        status: wasRevision ? 'submitted' : item.status
-                    };
-
-                    return response?.checkpoint
-                        ? { ...base, ...response.checkpoint }
-                        : base;
-                })
-            );
+            await loadProject({ silent: true });
 
             setSuccess('تم رفع الملف وإرساله للمنسق للمراجعة.');
         } catch (err) {
@@ -500,6 +456,11 @@ export default function DesignerProjectDetails() {
             return;
         }
 
+        if (!project?.isDoneAll) {
+            setError('الـ Render مقفل حتى يعتمد المنسق كل الـ Checkpoints.');
+            return;
+        }
+
         try {
             setBusy('render');
             setError('');
@@ -507,21 +468,12 @@ export default function DesignerProjectDetails() {
 
             const uploaded = await uploadFileFromDevice(file, 'render');
 
-            const payload = {
+            await updateRender(projectId, {
                 renderFileLink: uploaded.url,
-                renderFileName: uploaded.name,
-                renderStatus: project?.renderStatus || ''
-            };
+                renderFileName: uploaded.name
+            });
 
-            const response = await updateRender(projectId, payload);
-
-            const updatedProject = response?.project || {};
-
-            setProject((previous) =>
-                previous
-                    ? { ...previous, ...updatedProject, ...payload }
-                    : previous
-            );
+            await loadProject({ silent: true });
 
             setSuccess('تم رفع ملف الـ Render بنجاح.');
         } catch (err) {
@@ -560,17 +512,9 @@ export default function DesignerProjectDetails() {
             setError('');
             setSuccess('');
 
-            const response = await updatePresentation(projectId, payload);
+            await updatePresentation(projectId, payload);
 
-            const updatedProject = response?.project || {};
-
-            setPresentation(response);
-
-            setProject((previous) =>
-                previous
-                    ? { ...previous, ...updatedProject, ...payload }
-                    : previous
-            );
+            await loadProject({ silent: true });
 
             return true;
         } catch (err) {
@@ -697,17 +641,15 @@ export default function DesignerProjectDetails() {
         ? Math.round((approvedCount / checkpoints.length) * 100)
         : 0;
 
-    const designerName =
-        project?.assignedDesignerName ||
-        project?.assignedDesigner?.name ||
-        project?.assignedDesigner?.displayName ||
-        'غير محدد';
+    const designerName = getPersonName(
+        project.assignedDesigner,
+        project.assignedDesignerName || 'غير معيّن'
+    );
 
-    const presenterName =
-        project?.assignedPresenterName ||
-        project?.assignedPresenter?.name ||
-        project?.assignedPresenter?.displayName ||
-        'غير محدد';
+    const presenterName = getPersonName(
+        project.assignedPresenter,
+        project.assignedPresenterName || 'غير معيّن'
+    );
 
     const roleLabel =
         assignmentType === 'main'
@@ -718,6 +660,7 @@ export default function DesignerProjectDetails() {
                     ? 'مصمم المشروع والعرض'
                     : 'مصمم';
 
+    const renderStarted = Boolean(project.isDoneAll);
     const renderUploading = busy === 'render';
     const presentationUploading = busy === 'presentation';
 
@@ -812,13 +755,11 @@ export default function DesignerProjectDetails() {
 
                         <div className="details-content">
 
-                            {/* Project name */}
                             <div className="info-item full">
                                 <span>اسم المشروع</span>
                                 <strong>{getProjectName(project)}</strong>
                             </div>
 
-                            {/* Brief — directly under the project name */}
                             <div className="info-item full brief-item">
 
                                 <span>Brief</span>
@@ -886,8 +827,16 @@ export default function DesignerProjectDetails() {
                             </div>
 
                             <div className="status-display">
-                                <span className={`big-status ${currentStatus === 'completed' ? 'completed' : currentStatus === 'pending' ? 'pending' : 'progress'}`}>
-                                    {getStatusLabel(currentStatus)}
+                                <span
+                                    className={
+                                        currentStatus === 'completed'
+                                            ? 'big-status completed'
+                                            : 'big-status progress'
+                                    }
+                                >
+                                    {currentStatus === 'completed'
+                                        ? '✓ مكتمل'
+                                        : '↻ قيد التنفيذ'}
                                 </span>
                             </div>
 
@@ -902,7 +851,7 @@ export default function DesignerProjectDetails() {
                         <section className="side-card">
 
                             <div className="side-card-header">
-                                <h2>فريق المشروع</h2>
+                                <h2>التعيينات</h2>
                             </div>
 
                             <div className="person-row">
@@ -938,7 +887,9 @@ export default function DesignerProjectDetails() {
                         <div>
                             <h2>Checkpoints</h2>
                             <p>
-                                ارفع تصميم كل مرحلة، وانتظر اعتماد المنسق أو تعليقه.
+                                {canEditProject
+                                    ? 'ارفع تصميم كل مرحلة، وانتظر اعتماد المنسق أو تعليقه.'
+                                    : 'مراحل المشروع وحالة اعتماد كل مرحلة.'}
                             </p>
                         </div>
 
@@ -977,7 +928,8 @@ export default function DesignerProjectDetails() {
                                 const state = getCheckpointState(checkpoint);
                                 const approved = state === 'approved';
                                 const uploading = busy === `cp-${id}`;
-                                const canUpload = canEditProject && !approved;
+                                const canUpload =
+                                    canEditProject && !approved && !renderStarted;
 
                                 return (
                                     <div
@@ -1007,7 +959,7 @@ export default function DesignerProjectDetails() {
 
                                         </div>
 
-                                        {/* 2) Middle: upload from device + preview */}
+                                        {/* 2) Middle: uploaded design + upload button */}
 
                                         <div className={`cp-box cp-design-box ${approved ? 'approved' : ''}`}>
 
@@ -1015,7 +967,7 @@ export default function DesignerProjectDetails() {
                                                 <span className="cp-approved-mark" title="تم الاعتماد">✓</span>
                                             )}
 
-                                            {file.url && (
+                                            {file.url ? (
                                                 isImageFile(file.url, file.name) ? (
                                                     <a
                                                         href={file.url}
@@ -1042,13 +994,13 @@ export default function DesignerProjectDetails() {
                                                         <small>فتح الملف ↗</small>
                                                     </a>
                                                 )
-                                            )}
-
-                                            {!file.url && !canEditProject && (
-                                                <div className="cp-design-empty">
-                                                    <span>🖼️</span>
-                                                    <small>لم يتم رفع تصميم بعد</small>
-                                                </div>
+                                            ) : (
+                                                !canUpload && (
+                                                    <div className="cp-design-empty">
+                                                        <span>🖼️</span>
+                                                        <small>لم يتم رفع تصميم بعد</small>
+                                                    </div>
+                                                )
                                             )}
 
                                             {canUpload && (
@@ -1108,7 +1060,9 @@ export default function DesignerProjectDetails() {
                                                     <small>
                                                         {state === 'review'
                                                             ? 'سيظهر هنا Done أو تعليق التعديل.'
-                                                            : 'ارفع تصميمك ليراجعه المنسق.'}
+                                                            : canEditProject
+                                                                ? 'ارفع تصميمك ليراجعه المنسق.'
+                                                                : 'في انتظار مصمم المشروع.'}
                                                     </small>
                                                 </div>
                                             )}
@@ -1132,7 +1086,7 @@ export default function DesignerProjectDetails() {
 
                     <div className="section-title-block">
                         <h2>ملفات المشروع</h2>
-                        <p>ارفع ملفات الـ Render والعرض التقديمي من جهازك (أي نوع ملف).</p>
+                        <p>ملفات الـ Render والعرض التقديمي للمشروع.</p>
                     </div>
 
                     <div className="files-grid">
@@ -1183,23 +1137,31 @@ export default function DesignerProjectDetails() {
                                     </>
                                 ) : (
                                     <div className="file-empty">
-                                        لم يتم رفع ملف Render بعد.
+                                        {renderStarted
+                                            ? 'تم بدء الـ Render. في انتظار رفع الملف.'
+                                            : 'الـ Render يبدأ بعد اعتماد المنسق لكل الـ Checkpoints.'}
                                     </div>
                                 )}
 
                                 {canEditProject ? (
-                                    <label className={`upload-button wide ${renderUploading ? 'is-busy' : ''}`}>
-                                        <input
-                                            type="file"
-                                            onChange={handleRenderUpload}
-                                            disabled={Boolean(busy)}
-                                        />
-                                        {renderUploading
-                                            ? 'جاري الرفع...'
-                                            : project.renderFileLink
-                                                ? '⬆ تغيير ملف الـ Render'
-                                                : '⬆ رفع ملف Render من الجهاز'}
-                                    </label>
+                                    renderStarted ? (
+                                        <label className={`upload-button wide ${renderUploading ? 'is-busy' : ''}`}>
+                                            <input
+                                                type="file"
+                                                onChange={handleRenderUpload}
+                                                disabled={Boolean(busy)}
+                                            />
+                                            {renderUploading
+                                                ? 'جاري الرفع...'
+                                                : project.renderFileLink
+                                                    ? '⬆ تغيير ملف الـ Render'
+                                                    : '⬆ رفع ملف Render من الجهاز'}
+                                        </label>
+                                    ) : (
+                                        <small className="permission-note">
+                                            🔒 الـ Render مقفل حتى يعتمد المنسق كل الـ Checkpoints.
+                                        </small>
+                                    )
                                 ) : (
                                     <small className="permission-note">
                                         رفع الـ Render من صلاحيات مصمم المشروع.
@@ -1220,11 +1182,9 @@ export default function DesignerProjectDetails() {
                                     <span>Presentation</span>
                                     <strong>ملف العرض التقديمي</strong>
                                 </div>
-                                {presentation && (
-                                    <em className={`file-status ${project.isPresentationApproved ? 'ok' : ''}`}>
-                                        {project.isPresentationApproved ? '✓ معتمد' : 'غير معتمد'}
-                                    </em>
-                                )}
+                                <em className={`file-status ${project.isPresentationApproved ? 'ok' : ''}`}>
+                                    {project.isPresentationApproved ? '✓ معتمد' : 'غير معتمد'}
+                                </em>
                             </div>
 
                             <div className="file-field-body">
@@ -1361,13 +1321,7 @@ const pageStyles = `
     .empty-project p { margin: 0 0 20px; color: #64748b; max-width: 460px; line-height: 1.8; }
     .empty-project button { border: none; background: #111827; color: #ffffff; border-radius: 10px; padding: 12px 18px; cursor: pointer; font-family: inherit; font-weight: 800; }
 
-    /* Back button — far left */
-
-    .back-row {
-        display: flex;
-        justify-content: flex-end; /* RTL: flex-end = far left */
-        margin-bottom: 12px;
-    }
+    .back-row { display: flex; justify-content: flex-end; margin-bottom: 12px; }
 
     .back-button {
         display: inline-flex;
@@ -1384,7 +1338,6 @@ const pageStyles = `
     }
 
     .back-button:hover { color: #111827; }
-
     .back-button span:last-child { font-size: 17px; line-height: 1; }
 
     .details-header {
@@ -1395,11 +1348,7 @@ const pageStyles = `
         margin-bottom: 25px;
     }
 
-    .title-row {
-        display: flex;
-        align-items: center;
-        gap: 15px;
-    }
+    .title-row { display: flex; align-items: center; gap: 15px; }
 
     .project-title-icon {
         width: 57px;
@@ -1413,20 +1362,9 @@ const pageStyles = `
         flex-shrink: 0;
     }
 
-    .title-row h1 {
-        margin: 0 0 4px;
-        font-size: 29px;
-        font-weight: 900;
-        letter-spacing: -0.5px;
-    }
+    .title-row h1 { margin: 0 0 4px; font-size: 29px; font-weight: 900; letter-spacing: -0.5px; }
 
-    .project-id {
-        direction: ltr;
-        display: block;
-        color: #94a3b8;
-        font-family: monospace;
-        font-size: 10px;
-    }
+    .project-id { direction: ltr; display: block; color: #94a3b8; font-family: monospace; font-size: 10px; }
 
     .role-card {
         min-width: 190px;
@@ -1436,14 +1374,7 @@ const pageStyles = `
         background: #ffffff;
     }
 
-    .role-card span {
-        display: block;
-        margin-bottom: 5px;
-        color: #94a3b8;
-        font-size: 10px;
-        font-weight: 700;
-    }
-
+    .role-card span { display: block; margin-bottom: 5px; color: #94a3b8; font-size: 10px; font-weight: 700; }
     .role-card strong { color: #334155; font-size: 13px; }
 
     .alert {
@@ -1457,13 +1388,7 @@ const pageStyles = `
         font-weight: 700;
     }
 
-    .alert button {
-        margin-right: auto;
-        border: none;
-        background: transparent;
-        font-size: 20px;
-        cursor: pointer;
-    }
+    .alert button { margin-right: auto; border: none; background: transparent; font-size: 20px; cursor: pointer; }
 
     .error-alert { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
     .success-alert { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
@@ -1487,58 +1412,20 @@ const pageStyles = `
 
     .main-card { padding: 24px; }
 
-    .card-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 15px;
-        margin-bottom: 24px;
-    }
-
+    .card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; margin-bottom: 24px; }
     .card-header h2 { margin: 0 0 5px; font-size: 20px; font-weight: 900; }
-
     .card-header p { margin: 0; color: #64748b; font-size: 12px; line-height: 1.7; }
 
-    .details-content {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 13px;
-    }
+    .details-content { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
 
-    .info-item {
-        min-width: 0;
-        padding: 13px;
-        border: 1px solid #e2e8f0;
-        border-radius: 12px;
-        background: #f8fafc;
-    }
-
+    .info-item { min-width: 0; padding: 13px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; }
     .info-item.full { grid-column: 1 / -1; }
 
-    .info-item > span {
-        display: block;
-        margin-bottom: 6px;
-        color: #94a3b8;
-        font-size: 10px;
-        font-weight: 800;
-    }
+    .info-item > span { display: block; margin-bottom: 6px; color: #94a3b8; font-size: 10px; font-weight: 800; }
 
-    .info-item strong {
-        display: block;
-        color: #334155;
-        font-size: 13px;
-        line-height: 1.7;
-        overflow-wrap: anywhere;
-    }
+    .info-item strong { display: block; color: #334155; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 
-    .info-item p {
-        margin: 0;
-        color: #475569;
-        font-size: 13px;
-        line-height: 1.8;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-    }
+    .info-item p { margin: 0; color: #475569; font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 
     .brief-item p { margin-bottom: 8px; }
 
@@ -1560,17 +1447,9 @@ const pageStyles = `
     .brief-link:hover { color: #1e40af; }
 
     .side-column { display: flex; flex-direction: column; gap: 17px; }
-
     .side-card { padding: 19px; }
 
-    .side-card-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        margin-bottom: 15px;
-    }
-
+    .side-card-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 15px; }
     .side-card-header h2 { margin: 0; font-size: 15px; font-weight: 900; }
 
     .status-display { margin-bottom: 13px; }
@@ -1587,16 +1466,8 @@ const pageStyles = `
 
     .big-status.completed { background: #dcfce7; color: #166534; }
     .big-status.progress { background: #fef3c7; color: #92400e; }
-    .big-status.pending { background: #e2e8f0; color: #475569; }
 
-    .permission-note {
-        display: block;
-        margin: 0;
-        color: #94a3b8;
-        font-size: 11px;
-        line-height: 1.8;
-        text-align: center;
-    }
+    .permission-note { display: block; margin: 0; color: #94a3b8; font-size: 11px; line-height: 1.8; text-align: center; }
 
     .person-row { display: flex; align-items: center; gap: 11px; padding: 11px 0; }
     .person-row + .person-row { border-top: 1px solid #e2e8f0; }
@@ -1616,28 +1487,8 @@ const pageStyles = `
     .person-icon.presenter { background: #dbeafe; }
 
     .person-info { min-width: 0; }
-
-    .person-info span {
-        display: block;
-        margin-bottom: 3px;
-        color: #94a3b8;
-        font-size: 9px;
-        font-weight: 700;
-    }
-
-    .person-info strong {
-        display: block;
-        color: #334155;
-        font-size: 12px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        max-width: 210px;
-    }
-
-    /* =============================================
-       Upload button (hidden file input, any type)
-    ============================================= */
+    .person-info span { display: block; margin-bottom: 3px; color: #94a3b8; font-size: 9px; font-weight: 700; }
+    .person-info strong { display: block; color: #334155; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
 
     .upload-button {
         display: inline-flex;
@@ -1659,27 +1510,13 @@ const pageStyles = `
     }
 
     .upload-button input { display: none; }
-
     .upload-button:hover { background: #000000; transform: translateY(-1px); }
-
     .upload-button.wide { width: 100%; min-height: 44px; }
-
     .upload-button.is-busy { opacity: 0.6; cursor: progress; pointer-events: none; }
-
-    /* =============================================
-       Checkpoints
-    ============================================= */
 
     .cp-card { margin-top: 22px; padding: 23px; }
 
-    .cp-card-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 15px;
-        margin-bottom: 14px;
-    }
-
+    .cp-card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; margin-bottom: 14px; }
     .cp-card-header h2 { margin: 0 0 5px; font-size: 19px; font-weight: 900; direction: ltr; text-align: right; }
     .cp-card-header p { margin: 0; color: #64748b; font-size: 12px; }
 
@@ -1695,22 +1532,8 @@ const pageStyles = `
     }
 
     .cp-progress { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
-
-    .cp-progress-track {
-        flex: 1;
-        height: 7px;
-        overflow: hidden;
-        border-radius: 999px;
-        background: #e2e8f0;
-    }
-
-    .cp-progress-bar {
-        height: 100%;
-        border-radius: inherit;
-        background: #16a34a;
-        transition: width 0.3s ease;
-    }
-
+    .cp-progress-track { flex: 1; height: 7px; overflow: hidden; border-radius: 999px; background: #e2e8f0; }
+    .cp-progress-bar { height: 100%; border-radius: inherit; background: #16a34a; transition: width 0.3s ease; }
     .cp-progress > span { min-width: 32px; color: #475569; font-size: 11px; font-weight: 900; }
 
     .cp-empty {
@@ -1726,8 +1549,6 @@ const pageStyles = `
         font-size: 12px;
         text-align: center;
     }
-
-    /* Rows: [title | upload | result] — left to right */
 
     .cp-list { display: flex; flex-direction: column; gap: 14px; }
 
@@ -1749,13 +1570,7 @@ const pageStyles = `
         background: #f8fafc;
     }
 
-    .cp-title-box {
-        display: flex;
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 8px;
-    }
-
+    .cp-title-box { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
     .cp-title-box.state-approved { border-color: #86efac; background: #f0fdf4; }
     .cp-title-box.state-revision { border-color: #fde68a; background: #fffbeb; }
 
@@ -1773,24 +1588,10 @@ const pageStyles = `
         flex-shrink: 0;
     }
 
-    .cp-title-box strong {
-        color: #1e293b;
-        font-size: 14px;
-        font-weight: 900;
-        line-height: 1.6;
-        overflow-wrap: anywhere;
-    }
-
+    .cp-title-box strong { color: #1e293b; font-size: 14px; font-weight: 900; line-height: 1.6; overflow-wrap: anywhere; }
     .cp-title-box small { color: #64748b; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 
-    .cp-state {
-        margin-top: auto;
-        padding: 5px 9px;
-        border-radius: 999px;
-        font-size: 10px;
-        font-weight: 900;
-    }
-
+    .cp-state { margin-top: auto; padding: 5px 9px; border-radius: 999px; font-size: 10px; font-weight: 900; }
     .cp-state.waiting { background: #e2e8f0; color: #475569; }
     .cp-state.review { background: #dbeafe; color: #1d4ed8; }
     .cp-state.revision { background: #fef3c7; color: #92400e; }
@@ -1830,63 +1631,24 @@ const pageStyles = `
     }
 
     .cp-image-link { display: block; width: 100%; }
+    .cp-image-link img { display: block; width: 100%; max-height: 220px; object-fit: contain; border-radius: 9px; }
 
-    .cp-image-link img {
-        display: block;
-        width: 100%;
-        max-height: 220px;
-        object-fit: contain;
-        border-radius: 9px;
-    }
-
-    .cp-file-link {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 6px;
-        max-width: 100%;
-        padding: 8px;
-        text-align: center;
-        text-decoration: none;
-        color: #334155;
-    }
-
+    .cp-file-link { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 100%; padding: 8px; text-align: center; text-decoration: none; color: #334155; }
     .cp-file-link > span { font-size: 30px; }
     .cp-file-link strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
     .cp-file-link small { color: #1d4ed8; font-size: 11px; font-weight: 800; }
     .cp-file-link:hover small { text-decoration: underline; }
 
-    .cp-design-empty {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 7px;
-        color: #94a3b8;
-        text-align: center;
-    }
-
+    .cp-design-empty { display: flex; flex-direction: column; align-items: center; gap: 7px; color: #94a3b8; text-align: center; }
     .cp-design-empty span { font-size: 28px; opacity: 0.7; }
     .cp-design-empty small { font-size: 11px; line-height: 1.6; }
 
-    /* Result box (right): waiting / Done / comment */
-
-    .cp-result-box {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
+    .cp-result-box { display: flex; align-items: center; justify-content: center; }
     .cp-result-box.result-approved { border: 2px solid #16a34a; background: #dcfce7; }
     .cp-result-box.result-revision { border-color: #fde68a; background: #fffbeb; align-items: stretch; justify-content: flex-start; }
 
     .cp-result-done,
-    .cp-result-wait {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 6px;
-        text-align: center;
-    }
+    .cp-result-wait { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
 
     .cp-result-done b {
         width: 44px;
@@ -1907,12 +1669,7 @@ const pageStyles = `
     .cp-result-wait strong { color: #475569; font-size: 13px; font-weight: 900; }
     .cp-result-wait small { color: #94a3b8; font-size: 11px; line-height: 1.6; }
 
-    .cp-result-edit {
-        width: 100%;
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-    }
+    .cp-result-edit { width: 100%; display: flex; flex-direction: column; gap: 10px; }
 
     .cp-result-title {
         align-self: flex-start;
@@ -1924,33 +1681,9 @@ const pageStyles = `
         font-weight: 900;
     }
 
-    .cp-comment {
-        padding: 10px 11px;
-        border: 1px solid #fde68a;
-        border-radius: 10px;
-        background: #ffffff;
-    }
-
-    .cp-comment span {
-        display: block;
-        margin-bottom: 4px;
-        color: #92400e;
-        font-size: 10px;
-        font-weight: 900;
-    }
-
-    .cp-comment p {
-        margin: 0;
-        color: #78350f;
-        font-size: 12px;
-        line-height: 1.7;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-    }
-
-    /* =============================================
-       Files
-    ============================================= */
+    .cp-comment { padding: 10px 11px; border: 1px solid #fde68a; border-radius: 10px; background: #ffffff; }
+    .cp-comment span { display: block; margin-bottom: 4px; color: #92400e; font-size: 10px; font-weight: 900; }
+    .cp-comment p { margin: 0; color: #78350f; font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 
     .files-card { margin-top: 22px; padding: 23px; }
 
@@ -1958,22 +1691,11 @@ const pageStyles = `
     .section-title-block h2 { margin: 0 0 5px; font-size: 19px; font-weight: 900; }
     .section-title-block p { margin: 0; color: #64748b; font-size: 12px; }
 
-    .files-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 14px;
-    }
+    .files-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 
-    .file-field {
-        min-width: 0;
-        padding: 15px;
-        border: 1px solid #e2e8f0;
-        border-radius: 14px;
-        background: #f8fafc;
-    }
+    .file-field { min-width: 0; padding: 15px; border: 1px solid #e2e8f0; border-radius: 14px; background: #f8fafc; }
 
     .file-field-head { display: flex; align-items: center; gap: 12px; margin-bottom: 13px; }
-
     .file-field-head > div:nth-child(2) { flex: 1; min-width: 0; }
 
     .file-icon {
@@ -1990,16 +1712,7 @@ const pageStyles = `
 
     .file-icon.presentation-file { background: #dbeafe; }
 
-    .file-field-head span {
-        display: block;
-        margin-bottom: 3px;
-        color: #94a3b8;
-        font-size: 10px;
-        font-weight: 800;
-        direction: ltr;
-        text-align: right;
-    }
-
+    .file-field-head span { display: block; margin-bottom: 3px; color: #94a3b8; font-size: 10px; font-weight: 800; direction: ltr; text-align: right; }
     .file-field-head strong { display: block; color: #334155; font-size: 13px; }
 
     .file-status {
@@ -2017,20 +1730,8 @@ const pageStyles = `
 
     .file-field-body { display: flex; flex-direction: column; gap: 10px; }
 
-    .file-preview {
-        display: block;
-        border: 1px solid #e2e8f0;
-        border-radius: 11px;
-        background: #ffffff;
-        overflow: hidden;
-    }
-
-    .file-preview img {
-        display: block;
-        width: 100%;
-        max-height: 240px;
-        object-fit: contain;
-    }
+    .file-preview { display: block; border: 1px solid #e2e8f0; border-radius: 11px; background: #ffffff; overflow: hidden; }
+    .file-preview img { display: block; width: 100%; max-height: 240px; object-fit: contain; }
 
     .file-open {
         display: flex;
@@ -2062,34 +1763,11 @@ const pageStyles = `
         text-align: center;
     }
 
-    .file-note {
-        padding: 11px 12px;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        background: #ffffff;
-    }
-
-    .file-note span {
-        display: block;
-        margin-bottom: 4px;
-        color: #94a3b8;
-        font-size: 10px;
-        font-weight: 800;
-        direction: ltr;
-        text-align: right;
-    }
-
-    .file-note p {
-        margin: 0;
-        color: #475569;
-        font-size: 12px;
-        line-height: 1.8;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-    }
+    .file-note { padding: 11px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #ffffff; }
+    .file-note span { display: block; margin-bottom: 4px; color: #94a3b8; font-size: 10px; font-weight: 800; direction: ltr; text-align: right; }
+    .file-note p { margin: 0; color: #475569; font-size: 12px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 
     .note-box { display: flex; flex-direction: column; gap: 7px; }
-
     .note-box label { color: #475569; font-size: 11px; font-weight: 800; }
 
     .note-box textarea {
@@ -2125,15 +1803,9 @@ const pageStyles = `
     .note-box button:hover { background: #f1f5f9; }
     .note-box button:disabled { opacity: 0.55; cursor: not-allowed; }
 
-    /* Responsive */
-
     @media (max-width: 950px) {
         .details-grid { grid-template-columns: 1fr; }
-
-        .side-column {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
+        .side-column { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
 
     @media (max-width: 800px) {
@@ -2143,15 +1815,10 @@ const pageStyles = `
     }
 
     @media (max-width: 700px) {
-        .details-container {
-            width: min(calc(100% - 24px), 1250px);
-            padding-top: 90px;
-        }
-
+        .details-container { width: min(calc(100% - 24px), 1250px); padding-top: 90px; }
         .details-header { flex-direction: column; }
         .role-card { width: 100%; min-width: 0; }
         .title-row h1 { font-size: 24px; }
-
         .details-content,
         .files-grid,
         .side-column { grid-template-columns: 1fr; }
