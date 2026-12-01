@@ -497,7 +497,7 @@ async function deleteUser(userId) {
 async function getAllProjects() {
     await requireAdmin();
 
-    const data = await backendRequest('/projects/all');
+    const data = await backendRequest('/admin/projects');
 
     const projects = Array.isArray(data)
         ? data
@@ -516,7 +516,7 @@ async function getProject(projectId) {
     const validId = validateId(projectId, 'المشروع');
 
     const data = await backendRequest(
-        `/projects/${encodeURIComponent(validId)}`
+        `/admin/projects/${encodeURIComponent(validId)}`
     );
 
     return normalizeProject(data?.project || data);
@@ -533,7 +533,7 @@ async function updateProject(projectId, projectData = {}) {
     );
 
     const data = await backendRequest(
-        `/projects/update/${encodeURIComponent(validId)}`,
+        `/admin/projects/${encodeURIComponent(validId)}`,
         {
             method: 'PUT',
             body: JSON.stringify(patch)
@@ -549,7 +549,7 @@ async function deleteProject(projectId) {
     const validId = validateId(projectId, 'المشروع');
 
     await backendRequest(
-        `/projects/${encodeURIComponent(validId)}`,
+        `/admin/projects/${encodeURIComponent(validId)}`,
         {
             method: 'DELETE'
         }
