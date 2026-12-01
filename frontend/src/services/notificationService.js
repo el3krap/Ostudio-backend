@@ -1,24 +1,19 @@
-
-import { auth, db } from '../firebase';
+import { auth } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
-import {
-    collection,
-    doc,
-    getDoc,
-    getDocs,
-    query,
-    where,
-    updateDoc,
-    deleteDoc,
-    writeBatch,
-    serverTimestamp
-} from 'firebase/firestore';
 
 // ======================================================
 // Configuration
 // ======================================================
+//
+// Notifications live in MongoDB and are served by the
+// Express backend (GET /api/notifications ...).
+// The backend filters by recipient = authenticated user,
+// so every account only receives its own notifications.
+// ======================================================
 
-const NOTIFICATIONS_COLLECTION = 'notifications';
+const API_BASE_URL = String(
+    import.meta.env.VITE_API_URL || 'http://localhost:8080/api'
+).replace(/\/+$/, '');
 
 // ======================================================
 // Firebase Authentication Readiness
@@ -65,46 +60,74 @@ async function getCurrentFirebaseUser() {
 }
 
 // ======================================================
+// API Request
+// ======================================================
+
+async function notificationRequest(endpoint, options = {}) {
+    const user = await getCurrentFirebaseUser();
+    const token = await user.getIdToken();
+
+    const response = await fetch(
+        `${API_BASE_URL}${endpoint}`,
+        {
+            ...options,
+            headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+                ...(options.headers || {})
+            }
+        }
+    );
+
+    let data = null;
+
+    try {
+        data = await response.json();
+    } catch {
+        data = null;
+    }
+
+    if (!response.ok || data?.success === false) {
+        const error = new Error(
+            data?.message ||
+            data?.error ||
+            `فشل الطلب (HTTP ${response.status}).`
+        );
+
+        error.status = response.status;
+
+        throw error;
+    }
+
+    return data;
+}
+
+// ======================================================
 // Helpers
 // ======================================================
 
-function normalizeNotification(snapshot) {
-    const data = snapshot.data();
+function normalizeNotification(notification) {
+    if (!notification) {
+        return null;
+    }
+
+    const id = notification._id || notification.id;
 
     return {
-        id: snapshot.id,
-        _id: snapshot.id,
-        ...data
+        ...notification,
+        id,
+        _id: id
     };
 }
 
-function getTimestampMilliseconds(value) {
-    if (!value) return 0;
+function extractNotifications(data) {
+    const list = Array.isArray(data)
+        ? data
+        : data?.notifications || data?.data || [];
 
-    if (typeof value.toMillis === 'function') {
-        return value.toMillis();
-    }
-
-    if (value instanceof Date) {
-        return value.getTime();
-    }
-
-    if (typeof value === 'number') {
-        return value;
-    }
-
-    const parsed = new Date(value).getTime();
-
-    return Number.isNaN(parsed) ? 0 : parsed;
-}
-
-function sortNotifications(notifications) {
-    return [...notifications].sort((a, b) => {
-        return (
-            getTimestampMilliseconds(b.createdAt || b.timestamp) -
-            getTimestampMilliseconds(a.createdAt || a.timestamp)
-        );
-    });
+    return Array.isArray(list)
+        ? list.map(normalizeNotification)
+        : [];
 }
 
 function getLimit(value) {
@@ -115,22 +138,6 @@ function getLimit(value) {
     }
 
     return Math.min(Math.floor(limit), 100);
-}
-
-function getNotificationReference(notificationId) {
-    if (!notificationId) {
-        throw new Error('معرف الإشعار غير موجود.');
-    }
-
-    return doc(
-        db,
-        NOTIFICATIONS_COLLECTION,
-        notificationId
-    );
-}
-
-function isRecipient(notification, uid) {
-    return notification?.recipientUid === uid;
 }
 
 function getStoredRole() {
@@ -145,41 +152,34 @@ function getStoredRole() {
     }
 }
 
-async function getMyNotificationDocuments() {
-    const user = await getCurrentFirebaseUser();
-
-    const notificationsQuery = query(
-        collection(db, NOTIFICATIONS_COLLECTION),
-        where('recipientUid', '==', user.uid)
-    );
-
-    const snapshot = await getDocs(notificationsQuery);
-
-    return snapshot.docs.map(normalizeNotification);
-}
-
 // ======================================================
 // Get My Notifications
 // ======================================================
 
 export async function getMyNotifications(options = {}) {
-    let notifications = await getMyNotificationDocuments();
+    const params = new URLSearchParams();
 
     if (options.unreadOnly) {
-        notifications = notifications.filter(
-            (notification) => !notification.isRead
-        );
+        params.set('unreadOnly', 'true');
     }
-
-    notifications = sortNotifications(notifications);
 
     const limit = getLimit(options.limit);
 
     if (limit) {
-        notifications = notifications.slice(0, limit);
+        params.set('limit', String(limit));
     }
 
-    return notifications;
+    if (options.page) {
+        params.set('page', String(options.page));
+    }
+
+    const queryString = params.toString();
+
+    const data = await notificationRequest(
+        `/notifications${queryString ? `?${queryString}` : ''}`
+    );
+
+    return extractNotifications(data);
 }
 
 // ======================================================
@@ -187,23 +187,17 @@ export async function getMyNotifications(options = {}) {
 // ======================================================
 
 export async function getNotification(notificationId) {
-    const user = await getCurrentFirebaseUser();
+    if (!notificationId) {
+        throw new Error('معرف الإشعار غير موجود.');
+    }
 
-    const snapshot = await getDoc(
-        getNotificationReference(notificationId)
+    const data = await notificationRequest(
+        `/notifications/${encodeURIComponent(notificationId)}`
     );
 
-    if (!snapshot.exists()) {
-        throw new Error('الإشعار غير موجود.');
-    }
-
-    const notification = normalizeNotification(snapshot);
-
-    if (!isRecipient(notification, user.uid)) {
-        throw new Error('ليس لديك صلاحية الوصول إلى هذا الإشعار.');
-    }
-
-    return notification;
+    return normalizeNotification(
+        data?.notification || data?.data || data
+    );
 }
 
 // ======================================================
@@ -211,9 +205,9 @@ export async function getNotification(notificationId) {
 // ======================================================
 
 export async function getUnreadNotifications() {
-    return getMyNotifications({
-        unreadOnly: true
-    });
+    const data = await notificationRequest('/notifications/unread');
+
+    return extractNotifications(data);
 }
 
 // ======================================================
@@ -221,9 +215,11 @@ export async function getUnreadNotifications() {
 // ======================================================
 
 export async function getUnreadNotificationCount() {
-    const notifications = await getUnreadNotifications();
+    const data = await notificationRequest(
+        '/notifications/unread-count'
+    );
 
-    return notifications.length;
+    return Number(data?.unreadCount ?? data?.count ?? 0);
 }
 
 // ======================================================
@@ -231,27 +227,18 @@ export async function getUnreadNotificationCount() {
 // ======================================================
 
 export async function markNotificationAsRead(notificationId) {
-    const user = await getCurrentFirebaseUser();
-
-    const reference = getNotificationReference(notificationId);
-    const snapshot = await getDoc(reference);
-
-    if (!snapshot.exists()) {
-        throw new Error('الإشعار غير موجود.');
+    if (!notificationId) {
+        throw new Error('معرف الإشعار غير موجود.');
     }
 
-    if (!isRecipient(snapshot.data(), user.uid)) {
-        throw new Error('ليس لديك صلاحية تعديل هذا الإشعار.');
-    }
+    const data = await notificationRequest(
+        `/notifications/${encodeURIComponent(notificationId)}/read`,
+        { method: 'PUT' }
+    );
 
-    await updateDoc(reference, {
-        isRead: true,
-        readAt: serverTimestamp()
-    });
-
-    const updatedSnapshot = await getDoc(reference);
-
-    return normalizeNotification(updatedSnapshot);
+    return normalizeNotification(
+        data?.notification || data?.data || data
+    );
 }
 
 // ======================================================
@@ -259,52 +246,16 @@ export async function markNotificationAsRead(notificationId) {
 // ======================================================
 
 export async function markAllNotificationsAsRead() {
-    const user = await getCurrentFirebaseUser();
-
-    const notifications = await getMyNotificationDocuments();
-
-    const unreadNotifications = notifications.filter(
-        (notification) => !notification.isRead
+    const data = await notificationRequest(
+        '/notifications/read-all',
+        { method: 'PUT' }
     );
-
-    if (unreadNotifications.length === 0) {
-        return {
-            success: true,
-            updatedCount: 0
-        };
-    }
-
-    let updatedCount = 0;
-
-    for (let i = 0; i < unreadNotifications.length; i += 450) {
-        const batch = writeBatch(db);
-        const chunk = unreadNotifications.slice(i, i + 450);
-
-        chunk.forEach((notification) => {
-            if (notification.recipientUid !== user.uid) {
-                return;
-            }
-
-            const reference = doc(
-                db,
-                NOTIFICATIONS_COLLECTION,
-                notification.id
-            );
-
-            batch.update(reference, {
-                isRead: true,
-                readAt: serverTimestamp()
-            });
-
-            updatedCount += 1;
-        });
-
-        await batch.commit();
-    }
 
     return {
         success: true,
-        updatedCount
+        updatedCount: Number(
+            data?.modifiedCount ?? data?.count ?? 0
+        )
     };
 }
 
@@ -313,20 +264,14 @@ export async function markAllNotificationsAsRead() {
 // ======================================================
 
 export async function deleteNotification(notificationId) {
-    const user = await getCurrentFirebaseUser();
-
-    const reference = getNotificationReference(notificationId);
-    const snapshot = await getDoc(reference);
-
-    if (!snapshot.exists()) {
-        throw new Error('الإشعار غير موجود.');
+    if (!notificationId) {
+        throw new Error('معرف الإشعار غير موجود.');
     }
 
-    if (!isRecipient(snapshot.data(), user.uid)) {
-        throw new Error('ليس لديك صلاحية حذف هذا الإشعار.');
-    }
-
-    await deleteDoc(reference);
+    await notificationRequest(
+        `/notifications/${encodeURIComponent(notificationId)}`,
+        { method: 'DELETE' }
+    );
 
     return {
         success: true,
@@ -339,42 +284,14 @@ export async function deleteNotification(notificationId) {
 // ======================================================
 
 export async function deleteReadNotifications() {
-    const user = await getCurrentFirebaseUser();
-
-    const notifications = await getMyNotificationDocuments();
-
-    const readNotifications = notifications.filter(
-        (notification) => notification.isRead
+    const data = await notificationRequest(
+        '/notifications/read',
+        { method: 'DELETE' }
     );
-
-    let deletedCount = 0;
-
-    for (let i = 0; i < readNotifications.length; i += 450) {
-        const batch = writeBatch(db);
-        const chunk = readNotifications.slice(i, i + 450);
-
-        chunk.forEach((notification) => {
-            if (notification.recipientUid !== user.uid) {
-                return;
-            }
-
-            batch.delete(
-                doc(
-                    db,
-                    NOTIFICATIONS_COLLECTION,
-                    notification.id
-                )
-            );
-
-            deletedCount += 1;
-        });
-
-        await batch.commit();
-    }
 
     return {
         success: true,
-        deletedCount
+        deletedCount: Number(data?.deletedCount ?? 0)
     };
 }
 

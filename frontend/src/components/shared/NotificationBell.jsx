@@ -1,613 +1,720 @@
-import React, { useEffect, useRef, useState } from 'react';
+// frontend/src/components/shared/NotificationBell.jsx
+
+import React, {
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState
+} from 'react';
+
+import { useNavigate } from 'react-router-dom';
+
 import {
     getMyNotifications,
+    getUnreadNotificationCount,
     markNotificationAsRead,
-    markAllNotificationsAsRead
+    markAllNotificationsAsRead,
+    deleteNotification,
+    deleteReadNotifications,
+    getNotificationId,
+    getNotificationTitle,
+    getNotificationMessage,
+    getNotificationLink,
+    getNotificationIcon,
+    formatNotificationTime,
+    isNotificationRead
 } from '../../services/notificationService';
 
+// ======================================================
+// Configuration
+// ======================================================
+
+const POLL_INTERVAL_MS = 30000;
+const LIST_LIMIT = 30;
+
+// ======================================================
+// Component
+// ======================================================
+
 const NotificationBell = ({ user = null }) => {
+    const navigate = useNavigate();
+
+    const containerRef = useRef(null);
+
+    const [open, setOpen] = useState(false);
     const [notifications, setNotifications] = useState([]);
-    const [isOpen, setIsOpen] = useState(false);
+    const [unreadCount, setUnreadCount] = useState(0);
     const [loading, setLoading] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
 
-    const wrapperRef = useRef(null);
+    // Changes when a different account signs in on the same tab.
+    const accountKey =
+        user?._id ||
+        user?.mongoId ||
+        user?.uid ||
+        user?.id ||
+        user?.email ||
+        '';
 
-    const userId = user?._id || user?.mongoId || user?.id;
+    /* =====================================================
+       Load
+    ===================================================== */
 
-    const unreadCount = notifications.filter(
-        (notification) => !notification.isRead
-    ).length;
-
-    const loadNotifications = async () => {
-        if (!userId) {
-            setNotifications([]);
-            return;
-        }
-
-        try {
-            setLoading(true);
-
-            const response = await getMyNotifications(userId);
-
-            const data =
-                response?.notifications ||
-                response?.data ||
-                response ||
-                [];
-
-            setNotifications(Array.isArray(data) ? data : []);
-        } catch (error) {
-            console.error('❌ Failed to load notifications:', error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        loadNotifications();
-
-        if (!userId) {
-            return undefined;
-        }
-
-        const interval = setInterval(() => {
-            loadNotifications();
-        }, 30000);
-
-        return () => clearInterval(interval);
-    }, [userId]);
-
-    useEffect(() => {
-        const handleOutsideClick = (event) => {
-            if (
-                wrapperRef.current &&
-                !wrapperRef.current.contains(event.target)
-            ) {
-                setIsOpen(false);
-            }
-        };
-
-        document.addEventListener('mousedown', handleOutsideClick);
-
-        return () => {
-            document.removeEventListener('mousedown', handleOutsideClick);
-        };
-    }, []);
-
-    const handleNotificationClick = async (notification) => {
-        try {
-            if (!notification?.isRead && notification?._id) {
-                await markNotificationAsRead(notification._id);
-
-                setNotifications((currentNotifications) =>
-                    currentNotifications.map((item) =>
-                        item._id === notification._id
-                            ? {
-                                  ...item,
-                                  isRead: true,
-                                  readAt: new Date().toISOString()
-                              }
-                            : item
-                    )
-                );
-            }
-
-            if (notification?.link) {
-                window.location.href = notification.link;
+    const loadNotifications = useCallback(
+        async (showLoader = false) => {
+            if (!accountKey) {
                 return;
             }
 
-            if (notification?.project) {
-                const projectId =
-                    typeof notification.project === 'object'
-                        ? notification.project._id
-                        : notification.project;
+            try {
+                if (showLoader) {
+                    setLoading(true);
+                }
 
-                if (projectId) {
-                    window.location.href = `/projects/${projectId}`;
+                const [list, count] = await Promise.all([
+                    getMyNotifications({ limit: LIST_LIMIT }),
+                    getUnreadNotificationCount()
+                ]);
+
+                setNotifications(list);
+                setUnreadCount(count);
+                setError('');
+            } catch (err) {
+                console.error('❌ Load notifications error:', err);
+
+                setError('تعذر تحميل الإشعارات.');
+            } finally {
+                if (showLoader) {
+                    setLoading(false);
                 }
             }
-        } catch (error) {
-            console.error('❌ Failed to open notification:', error);
+        },
+        [accountKey]
+    );
+
+    /* =====================================================
+       Reset on account change + initial load + polling
+    ===================================================== */
+
+    useEffect(() => {
+        setNotifications([]);
+        setUnreadCount(0);
+        setError('');
+        setOpen(false);
+
+        if (!accountKey) {
+            return undefined;
+        }
+
+        loadNotifications(true);
+
+        const timer = window.setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                loadNotifications(false);
+            }
+        }, POLL_INTERVAL_MS);
+
+        return () => {
+            window.clearInterval(timer);
+        };
+    }, [accountKey, loadNotifications]);
+
+    /* =====================================================
+       Close on outside click / Escape
+    ===================================================== */
+
+    useEffect(() => {
+        if (!open) {
+            return undefined;
+        }
+
+        const handlePointerDown = (event) => {
+            if (
+                containerRef.current &&
+                !containerRef.current.contains(event.target)
+            ) {
+                setOpen(false);
+            }
+        };
+
+        const handleKeyDown = (event) => {
+            if (event.key === 'Escape') {
+                setOpen(false);
+            }
+        };
+
+        document.addEventListener('mousedown', handlePointerDown);
+        document.addEventListener('touchstart', handlePointerDown);
+        document.addEventListener('keydown', handleKeyDown);
+
+        return () => {
+            document.removeEventListener('mousedown', handlePointerDown);
+            document.removeEventListener('touchstart', handlePointerDown);
+            document.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [open]);
+
+    /* =====================================================
+       Actions
+    ===================================================== */
+
+    const toggleOpen = () => {
+        const next = !open;
+
+        setOpen(next);
+
+        if (next) {
+            loadNotifications(false);
         }
     };
 
-    const handleMarkAllAsRead = async () => {
-        if (!userId || unreadCount === 0) {
+    const handleOpenNotification = async (notification) => {
+        const id = getNotificationId(notification);
+        const link = getNotificationLink(notification);
+
+        if (id && !isNotificationRead(notification)) {
+            setNotifications((previous) =>
+                previous.map((item) =>
+                    getNotificationId(item) === id
+                        ? { ...item, isRead: true }
+                        : item
+                )
+            );
+
+            setUnreadCount((previous) => Math.max(0, previous - 1));
+
+            try {
+                await markNotificationAsRead(id);
+            } catch (err) {
+                console.error('❌ Mark notification read error:', err);
+
+                loadNotifications(false);
+            }
+        }
+
+        if (typeof link === 'string' && link.startsWith('/')) {
+            setOpen(false);
+            navigate(link);
+        }
+    };
+
+    const handleMarkAllRead = async () => {
+        if (busy || unreadCount === 0) {
             return;
         }
 
         try {
-            await markAllNotificationsAsRead(userId);
+            setBusy(true);
 
-            setNotifications((currentNotifications) =>
-                currentNotifications.map((notification) => ({
-                    ...notification,
-                    isRead: true,
-                    readAt:
-                        notification.readAt ||
-                        new Date().toISOString()
+            await markAllNotificationsAsRead();
+
+            setNotifications((previous) =>
+                previous.map((item) => ({
+                    ...item,
+                    isRead: true
                 }))
             );
-        } catch (error) {
-            console.error(
-                '❌ Failed to mark all notifications as read:',
-                error
+
+            setUnreadCount(0);
+        } catch (err) {
+            console.error('❌ Mark all read error:', err);
+
+            setError('تعذر تحديث الإشعارات.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleDelete = async (event, notification) => {
+        event.stopPropagation();
+
+        const id = getNotificationId(notification);
+
+        if (!id || busy) {
+            return;
+        }
+
+        const wasUnread = !isNotificationRead(notification);
+
+        setNotifications((previous) =>
+            previous.filter((item) => getNotificationId(item) !== id)
+        );
+
+        if (wasUnread) {
+            setUnreadCount((previous) => Math.max(0, previous - 1));
+        }
+
+        try {
+            await deleteNotification(id);
+        } catch (err) {
+            console.error('❌ Delete notification error:', err);
+
+            setError('تعذر حذف الإشعار.');
+
+            loadNotifications(false);
+        }
+    };
+
+    const handleDeleteRead = async () => {
+        if (busy) {
+            return;
+        }
+
+        try {
+            setBusy(true);
+
+            await deleteReadNotifications();
+
+            setNotifications((previous) =>
+                previous.filter((item) => !isNotificationRead(item))
             );
+        } catch (err) {
+            console.error('❌ Delete read notifications error:', err);
+
+            setError('تعذر حذف الإشعارات المقروءة.');
+        } finally {
+            setBusy(false);
         }
     };
 
-    const formatNotificationDate = (dateValue) => {
-        if (!dateValue) {
-            return '';
-        }
+    /* =====================================================
+       Derived
+    ===================================================== */
 
-        const date = new Date(dateValue);
+    const hasRead = useMemo(
+        () => notifications.some((item) => isNotificationRead(item)),
+        [notifications]
+    );
 
-        if (Number.isNaN(date.getTime())) {
-            return '';
-        }
+    const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
 
-        return date.toLocaleString('ar-EG', {
-            day: 'numeric',
-            month: 'short',
-            hour: 'numeric',
-            minute: '2-digit'
-        });
-    };
+    // Nothing to show for signed-out users.
+    if (!user) {
+        return null;
+    }
 
-    const getNotificationTypeIcon = (type) => {
-        switch (type) {
-            case 'project-created':
-                return '📁';
-
-            case 'project-assigned':
-                return '🎨';
-
-            case 'presentation-assigned':
-                return '🖼️';
-
-            case 'task-assigned':
-                return '📋';
-
-            case 'project-updated':
-                return '🔄';
-
-            case 'task-updated':
-                return '📝';
-
-            case 'project-completed':
-                return '✅';
-
-            case 'presentation-approved':
-                return '🎉';
-
-            case 'account-approved':
-                return '👤';
-
-            default:
-                return '🔔';
-        }
-    };
+    /* =====================================================
+       Render
+    ===================================================== */
 
     return (
-        <div
-            ref={wrapperRef}
-            className="ostudio-notification-wrapper"
-        >
+        <div className="ostudio-bell" ref={containerRef}>
+
             <button
                 type="button"
-                className="ostudio-notification-button"
-                onClick={() => setIsOpen((current) => !current)}
-                aria-label="Notifications"
-                aria-expanded={isOpen}
+                className="ostudio-bell-button"
+                onClick={toggleOpen}
+                aria-label="الإشعارات"
+                aria-haspopup="true"
+                aria-expanded={open}
             >
-                <span className="ostudio-notification-icon">
+                <span className="ostudio-bell-icon" aria-hidden="true">
                     🔔
                 </span>
 
                 {unreadCount > 0 && (
-                    <span className="ostudio-notification-badge">
-                        {unreadCount > 99 ? '99+' : unreadCount}
+                    <span className="ostudio-bell-badge">
+                        {badgeText}
                     </span>
                 )}
             </button>
 
-            {isOpen && (
-                <div className="ostudio-notification-panel">
-                    <div className="ostudio-notification-header">
-                        <div>
-                            <h3>الإشعارات</h3>
+            {open && (
+                <div className="ostudio-bell-panel" role="dialog">
 
-                            {unreadCount > 0 && (
-                                <span>
-                                    {unreadCount} غير مقروء
-                                </span>
-                            )}
-                        </div>
+                    <div className="ostudio-bell-header">
 
-                        {unreadCount > 0 && (
+                        <strong>
+                            الإشعارات
+                        </strong>
+
+                        <div className="ostudio-bell-header-actions">
+
                             <button
                                 type="button"
-                                className="ostudio-mark-all-button"
-                                onClick={handleMarkAllAsRead}
+                                onClick={handleMarkAllRead}
+                                disabled={busy || unreadCount === 0}
                             >
-                                قراءة الكل
+                                تحديد الكل كمقروء
                             </button>
-                        )}
-                    </div>
 
-                    <div className="ostudio-notification-list">
-                        {loading && notifications.length === 0 ? (
-                            <div className="ostudio-notification-empty">
-                                <span className="ostudio-small-spinner" />
-                                <p>جاري تحميل الإشعارات...</p>
-                            </div>
-                        ) : notifications.length === 0 ? (
-                            <div className="ostudio-notification-empty">
-                                <div className="ostudio-empty-icon">
-                                    🔔
-                                </div>
-
-                                <p>لا توجد إشعارات</p>
-                            </div>
-                        ) : (
-                            notifications.map((notification) => (
+                            {hasRead && (
                                 <button
                                     type="button"
-                                    key={notification._id || notification.id}
-                                    className={`ostudio-notification-item ${
-                                        notification.isRead
-                                            ? ''
-                                            : 'unread'
-                                    }`}
-                                    onClick={() =>
-                                        handleNotificationClick(
-                                            notification
-                                        )
-                                    }
+                                    onClick={handleDeleteRead}
+                                    disabled={busy}
                                 >
-                                    <div className="ostudio-notification-item-icon">
-                                        {getNotificationTypeIcon(
-                                            notification.type
-                                        )}
-                                    </div>
+                                    حذف المقروء
+                                </button>
+                            )}
 
-                                    <div className="ostudio-notification-content">
-                                        <div className="ostudio-notification-title-row">
+                        </div>
+
+                    </div>
+
+                    {error && (
+                        <div className="ostudio-bell-error">
+                            {error}
+                        </div>
+                    )}
+
+                    <div className="ostudio-bell-list">
+
+                        {loading && notifications.length === 0 ? (
+
+                            <div className="ostudio-bell-empty">
+                                جاري التحميل...
+                            </div>
+
+                        ) : notifications.length === 0 ? (
+
+                            <div className="ostudio-bell-empty">
+                                <span aria-hidden="true">🔕</span>
+                                لا توجد إشعارات
+                            </div>
+
+                        ) : (
+
+                            notifications.map((notification) => {
+                                const id = getNotificationId(notification);
+                                const read = isNotificationRead(notification);
+
+                                return (
+                                    <div
+                                        key={id}
+                                        role="button"
+                                        tabIndex={0}
+                                        className={
+                                            read
+                                                ? 'ostudio-bell-item'
+                                                : 'ostudio-bell-item unread'
+                                        }
+                                        onClick={() =>
+                                            handleOpenNotification(notification)
+                                        }
+                                        onKeyDown={(event) => {
+                                            if (
+                                                event.key === 'Enter' ||
+                                                event.key === ' '
+                                            ) {
+                                                event.preventDefault();
+
+                                                handleOpenNotification(
+                                                    notification
+                                                );
+                                            }
+                                        }}
+                                    >
+
+                                        <span
+                                            className="ostudio-bell-item-icon"
+                                            aria-hidden="true"
+                                        >
+                                            {getNotificationIcon(notification)}
+                                        </span>
+
+                                        <div className="ostudio-bell-item-body">
+
                                             <strong>
-                                                {notification.title ||
-                                                    'إشعار جديد'}
+                                                {getNotificationTitle(
+                                                    notification
+                                                )}
                                             </strong>
 
-                                            {!notification.isRead && (
-                                                <span className="ostudio-unread-dot" />
-                                            )}
+                                            <p>
+                                                {getNotificationMessage(
+                                                    notification
+                                                )}
+                                            </p>
+
+                                            <small>
+                                                {formatNotificationTime(
+                                                    notification.createdAt
+                                                )}
+                                            </small>
+
                                         </div>
 
-                                        <p>
-                                            {notification.message ||
-                                                ''}
-                                        </p>
+                                        {!read && (
+                                            <span
+                                                className="ostudio-bell-dot"
+                                                aria-label="غير مقروء"
+                                            />
+                                        )}
 
-                                        <span className="ostudio-notification-date">
-                                            {formatNotificationDate(
-                                                notification.createdAt
-                                            )}
-                                        </span>
+                                        <button
+                                            type="button"
+                                            className="ostudio-bell-delete"
+                                            onClick={(event) =>
+                                                handleDelete(event, notification)
+                                            }
+                                            aria-label="حذف الإشعار"
+                                        >
+                                            ×
+                                        </button>
+
                                     </div>
-                                </button>
-                            ))
+                                );
+                            })
+
                         )}
+
                     </div>
+
                 </div>
             )}
 
             <style>{`
-                .ostudio-notification-wrapper {
+                .ostudio-bell {
                     position: relative;
                     display: inline-flex;
                     align-items: center;
-                }
-
-                .ostudio-notification-button {
-                    position: relative;
-
-                    width: 42px;
-                    height: 42px;
-
-                    display: flex;
-                    align-items: center;
                     justify-content: center;
-
-                    border: 1px solid #e5e7eb;
-                    border-radius: 10px;
-
-                    background: #ffffff;
-                    color: #111827;
-
-                    cursor: pointer;
-
-                    transition:
-                        background 0.2s ease,
-                        border-color 0.2s ease,
-                        transform 0.2s ease;
-                }
-
-                .ostudio-notification-button:hover {
-                    background: #f9fafb;
-                    border-color: #d1d5db;
-                }
-
-                .ostudio-notification-button:active {
-                    transform: scale(0.96);
-                }
-
-                .ostudio-notification-icon {
-                    font-size: 20px;
-                    line-height: 1;
-                }
-
-                .ostudio-notification-badge {
-                    position: absolute;
-                    top: -5px;
-                    right: -5px;
-
-                    min-width: 20px;
-                    height: 20px;
-
-                    padding: 0 5px;
-                    box-sizing: border-box;
-
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-
-                    border: 2px solid #ffffff;
-                    border-radius: 999px;
-
-                    background: #dc2626;
-                    color: #ffffff;
-
-                    font-size: 10px;
-                    font-weight: 700;
-                    line-height: 1;
-                }
-
-                .ostudio-notification-panel {
-                    position: absolute;
-                    top: calc(100% + 10px);
-                    right: 0;
-
-                    width: 380px;
-                    max-width: calc(100vw - 32px);
-
-                    background: #ffffff;
-                    border: 1px solid #e5e7eb;
-                    border-radius: 14px;
-
-                    box-shadow:
-                        0 15px 35px rgba(0, 0, 0, 0.12);
-
-                    overflow: hidden;
-
-                    z-index: 2000;
                     direction: rtl;
                 }
 
-                .ostudio-notification-header {
-                    min-height: 64px;
-                    padding: 12px 16px;
-
+                .ostudio-bell-button {
+                    position: relative;
+                    width: 42px;
+                    height: 42px;
                     display: flex;
                     align-items: center;
-                    justify-content: space-between;
-
-                    border-bottom: 1px solid #f0f0f0;
-                }
-
-                .ostudio-notification-header h3 {
-                    margin: 0;
-
-                    color: #111827;
-
-                    font-size: 16px;
-                    font-weight: 800;
-                }
-
-                .ostudio-notification-header span {
-                    display: block;
-
-                    margin-top: 3px;
-
-                    color: #6b7280;
-
-                    font-size: 11px;
-                }
-
-                .ostudio-mark-all-button {
-                    border: none;
-                    background: transparent;
-
-                    color: #2563eb;
-
-                    font-size: 12px;
-                    font-weight: 600;
-
-                    cursor: pointer;
-                }
-
-                .ostudio-mark-all-button:hover {
-                    text-decoration: underline;
-                }
-
-                .ostudio-notification-list {
-                    max-height: 430px;
-                    overflow-y: auto;
-                }
-
-                .ostudio-notification-item {
-                    width: 100%;
-
-                    display: flex;
-                    align-items: flex-start;
-
-                    gap: 12px;
-
-                    padding: 14px 16px;
-
-                    border: none;
-                    border-bottom: 1px solid #f3f4f6;
-
+                    justify-content: center;
+                    border: 1px solid #e5e7eb;
+                    border-radius: 10px;
                     background: #ffffff;
-
-                    text-align: right;
-
                     cursor: pointer;
-
                     transition: background 0.2s ease;
                 }
 
-                .ostudio-notification-item:hover {
+                .ostudio-bell-button:hover {
                     background: #f9fafb;
                 }
 
-                .ostudio-notification-item.unread {
-                    background: #f8fafc;
+                .ostudio-bell-icon {
+                    font-size: 18px;
+                    line-height: 1;
                 }
 
-                .ostudio-notification-item-icon {
-                    width: 38px;
-                    height: 38px;
-
-                    flex-shrink: 0;
-
+                .ostudio-bell-badge {
+                    position: absolute;
+                    top: -6px;
+                    left: -6px;
+                    min-width: 19px;
+                    height: 19px;
+                    padding: 0 5px;
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
-                    border-radius: 10px;
-
-                    background: #f3f4f6;
-
-                    font-size: 18px;
+                    border-radius: 999px;
+                    background: #dc2626;
+                    color: #ffffff;
+                    font-size: 10px;
+                    font-weight: 800;
+                    line-height: 1;
+                    border: 2px solid #ffffff;
+                    box-sizing: content-box;
                 }
 
-                .ostudio-notification-content {
-                    min-width: 0;
+                .ostudio-bell-panel {
+                    position: absolute;
+                    top: calc(100% + 10px);
+                    right: 0;
+                    width: min(380px, 92vw);
+                    max-height: 70vh;
+                    display: flex;
+                    flex-direction: column;
+                    overflow: hidden;
+                    border: 1px solid #e5e7eb;
+                    border-radius: 14px;
+                    background: #ffffff;
+                    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
+                    z-index: 2000;
+                    text-align: right;
+                }
+
+                .ostudio-bell-header {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 10px;
+                    padding: 13px 15px;
+                    border-bottom: 1px solid #f1f5f9;
+                }
+
+                .ostudio-bell-header strong {
+                    color: #111827;
+                    font-size: 14px;
+                    font-weight: 800;
+                }
+
+                .ostudio-bell-header-actions {
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    flex-wrap: wrap;
+                }
+
+                .ostudio-bell-header-actions button {
+                    border: none;
+                    background: transparent;
+                    color: #475569;
+                    font-family: inherit;
+                    font-size: 11px;
+                    font-weight: 700;
+                    cursor: pointer;
+                    padding: 0;
+                }
+
+                .ostudio-bell-header-actions button:hover:not(:disabled) {
+                    color: #111827;
+                    text-decoration: underline;
+                }
+
+                .ostudio-bell-header-actions button:disabled {
+                    opacity: 0.45;
+                    cursor: not-allowed;
+                }
+
+                .ostudio-bell-error {
+                    padding: 9px 15px;
+                    background: #fef2f2;
+                    color: #991b1b;
+                    font-size: 11px;
+                }
+
+                .ostudio-bell-list {
+                    overflow-y: auto;
                     flex: 1;
                 }
 
-                .ostudio-notification-title-row {
+                .ostudio-bell-empty {
+                    padding: 38px 15px;
                     display: flex;
+                    flex-direction: column;
                     align-items: center;
-                    gap: 7px;
-                }
-
-                .ostudio-notification-title-row strong {
-                    color: #111827;
-
-                    font-size: 13px;
-                    font-weight: 700;
-
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
-
-                .ostudio-unread-dot {
-                    width: 7px;
-                    height: 7px;
-
-                    flex-shrink: 0;
-
-                    border-radius: 50%;
-
-                    background: #2563eb;
-                }
-
-                .ostudio-notification-content p {
-                    margin: 5px 0 6px;
-
-                    color: #4b5563;
-
+                    gap: 8px;
+                    color: #94a3b8;
                     font-size: 12px;
-                    line-height: 1.5;
-
-                    display: -webkit-box;
-                    -webkit-line-clamp: 2;
-                    -webkit-box-orient: vertical;
-
-                    overflow: hidden;
+                    text-align: center;
                 }
 
-                .ostudio-notification-date {
-                    color: #9ca3af;
-
-                    font-size: 10px;
+                .ostudio-bell-empty span {
+                    font-size: 26px;
                 }
 
-                .ostudio-notification-empty {
-                    min-height: 180px;
+                .ostudio-bell-item {
+                    position: relative;
+                    display: flex;
+                    align-items: flex-start;
+                    gap: 10px;
+                    padding: 12px 15px;
+                    border-bottom: 1px solid #f1f5f9;
+                    cursor: pointer;
+                    outline: none;
+                    transition: background 0.15s ease;
+                }
 
+                .ostudio-bell-item:hover,
+                .ostudio-bell-item:focus-visible {
+                    background: #f8fafc;
+                }
+
+                .ostudio-bell-item.unread {
+                    background: #f0f7ff;
+                }
+
+                .ostudio-bell-item.unread:hover {
+                    background: #e6f1ff;
+                }
+
+                .ostudio-bell-item-icon {
+                    width: 34px;
+                    height: 34px;
+                    flex-shrink: 0;
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    flex-direction: column;
-
-                    gap: 10px;
-
-                    padding: 25px;
+                    border-radius: 9px;
+                    background: #f1f5f9;
+                    font-size: 16px;
                 }
 
-                .ostudio-notification-empty p {
-                    margin: 0;
-
-                    color: #6b7280;
-
-                    font-size: 13px;
+                .ostudio-bell-item-body {
+                    flex: 1;
+                    min-width: 0;
                 }
 
-                .ostudio-empty-icon {
-                    font-size: 28px;
-                    opacity: 0.6;
+                .ostudio-bell-item-body strong {
+                    display: block;
+                    margin-bottom: 3px;
+                    color: #111827;
+                    font-size: 12px;
+                    font-weight: 800;
                 }
 
-                .ostudio-small-spinner {
-                    width: 24px;
-                    height: 24px;
+                .ostudio-bell-item-body p {
+                    margin: 0 0 4px;
+                    color: #475569;
+                    font-size: 11px;
+                    line-height: 1.6;
+                    display: -webkit-box;
+                    -webkit-line-clamp: 3;
+                    -webkit-box-orient: vertical;
+                    overflow: hidden;
+                    overflow-wrap: anywhere;
+                }
 
-                    border: 3px solid #e5e7eb;
-                    border-top-color: #111827;
+                .ostudio-bell-item-body small {
+                    color: #94a3b8;
+                    font-size: 10px;
+                }
 
+                .ostudio-bell-dot {
+                    width: 8px;
+                    height: 8px;
+                    margin-top: 6px;
+                    flex-shrink: 0;
                     border-radius: 50%;
-
-                    animation: ostudio-notification-spin 0.8s linear infinite;
+                    background: #2563eb;
                 }
 
-                @keyframes ostudio-notification-spin {
-                    from {
-                        transform: rotate(0deg);
-                    }
-
-                    to {
-                        transform: rotate(360deg);
-                    }
+                .ostudio-bell-delete {
+                    flex-shrink: 0;
+                    width: 22px;
+                    height: 22px;
+                    border: none;
+                    border-radius: 6px;
+                    background: transparent;
+                    color: #94a3b8;
+                    font-size: 16px;
+                    line-height: 1;
+                    cursor: pointer;
                 }
 
-                @media (max-width: 600px) {
-                    .ostudio-notification-panel {
+                .ostudio-bell-delete:hover {
+                    background: #fee2e2;
+                    color: #b91c1c;
+                }
+
+                @media (max-width: 700px) {
+                    .ostudio-bell-button {
+                        width: 38px;
+                        height: 38px;
+                    }
+
+                    .ostudio-bell-panel {
                         position: fixed;
-
                         top: 70px;
-                        right: 16px;
-                        left: 16px;
-
+                        right: 8px;
+                        left: 8px;
                         width: auto;
-                        max-width: none;
                     }
                 }
             `}</style>
+
         </div>
     );
 };
