@@ -118,6 +118,52 @@ async function requireAdmin() {
 
 
 // ======================================================
+// Backend API Helper (MongoDB)
+// ======================================================
+
+function getApiBaseUrl() {
+    return String(
+        import.meta.env.VITE_API_URL || 'http://localhost:8080/api'
+    ).replace(/\/+$/, '');
+}
+
+async function backendRequest(endpoint, options = {}) {
+    const firebaseUser = await requireSignedInUser();
+    const token = await firebaseUser.getIdToken();
+
+    const response = await fetch(
+        `${getApiBaseUrl()}${endpoint}`,
+        {
+            ...options,
+            headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+                ...(options.headers || {})
+            }
+        }
+    );
+
+    let result = null;
+
+    try {
+        result = await response.json();
+    } catch {
+        // Keep a useful HTTP error if the server did not return JSON.
+    }
+
+    if (!response.ok || result?.success === false) {
+        throw new Error(
+            result?.message ||
+            result?.error ||
+            `فشل الطلب (HTTP ${response.status}).`
+        );
+    }
+
+    return result;
+}
+
+
+// ======================================================
 // General Helpers
 // ======================================================
 
@@ -126,6 +172,20 @@ function normalizeDocument(snapshot) {
         id: snapshot.id,
         _id: snapshot.id,
         ...snapshot.data()
+    };
+}
+
+function normalizeProject(project) {
+    if (!project) {
+        return null;
+    }
+
+    const id = project._id || project.id;
+
+    return {
+        ...project,
+        id,
+        _id: id
     };
 }
 
@@ -171,7 +231,7 @@ function validatePatch(data, forbiddenFields = []) {
 
 
 // ======================================================
-// Generic Firestore Operations
+// Generic Firestore Operations (Users / Signup Requests)
 // ======================================================
 
 async function getCollectionDocuments(collectionName) {
@@ -302,44 +362,16 @@ async function getUser(userId) {
 async function approveUser(userId, role = null) {
     // Approval is performed by the trusted Express backend.
     await requireAdmin();
+
     const validId = validateId(userId, 'المستخدم');
-    const firebaseUser = auth.currentUser;
 
-    if (!firebaseUser) {
-        throw new Error('يجب تسجيل الدخول أولاً. سجّل الدخول ثم أعد المحاولة.');
-    }
-
-    const token = await firebaseUser.getIdToken();
-    const apiBaseUrl = String(
-        import.meta.env.VITE_API_URL || 'http://localhost:8080/api'
-    ).replace(/\/+$/, '');
-
-    const response = await fetch(
-        `${apiBaseUrl}/admin/users/${encodeURIComponent(validId)}/approve`,
+    const result = await backendRequest(
+        `/admin/users/${encodeURIComponent(validId)}/approve`,
         {
             method: 'PUT',
-            headers: {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            },
             body: JSON.stringify({ role: role || undefined })
         }
     );
-
-    let result = null;
-    try {
-        result = await response.json();
-    } catch {
-        // Keep a useful HTTP error if the server did not return JSON.
-    }
-
-    if (!response.ok || result?.success === false) {
-        throw new Error(
-            result?.message ||
-            result?.error ||
-            `فشلت الموافقة على الحساب (HTTP ${response.status}).`
-        );
-    }
 
     return result?.user || result?.data || result;
 }
@@ -459,11 +491,19 @@ async function deleteUser(userId) {
 
 // ======================================================
 // Projects
-// Collection: projects
+// Source: MongoDB through the Express backend
 // ======================================================
 
 async function getAllProjects() {
-    return getCollectionDocuments('projects');
+    await requireAdmin();
+
+    const data = await backendRequest('/projects/all');
+
+    const projects = Array.isArray(data)
+        ? data
+        : data?.projects || data?.data || [];
+
+    return projects.map(normalizeProject);
 }
 
 async function getProjects() {
@@ -471,21 +511,54 @@ async function getProjects() {
 }
 
 async function getProject(projectId) {
-    return getOneDocument('projects', projectId, 'المشروع');
+    await requireAdmin();
+
+    const validId = validateId(projectId, 'المشروع');
+
+    const data = await backendRequest(
+        `/projects/${encodeURIComponent(validId)}`
+    );
+
+    return normalizeProject(data?.project || data);
 }
 
 async function updateProject(projectId, projectData = {}) {
-    return updateOneDocument(
-        'projects',
-        projectId,
+    await requireAdmin();
+
+    const validId = validateId(projectId, 'المشروع');
+
+    const patch = validatePatch(
         projectData,
-        'المشروع',
         ['createdBy', 'assignedDesigner', 'assignedPresenter']
     );
+
+    const data = await backendRequest(
+        `/projects/update/${encodeURIComponent(validId)}`,
+        {
+            method: 'PUT',
+            body: JSON.stringify(patch)
+        }
+    );
+
+    return normalizeProject(data?.project || data);
 }
 
 async function deleteProject(projectId) {
-    return deleteOneDocument('projects', projectId, 'المشروع');
+    await requireAdmin();
+
+    const validId = validateId(projectId, 'المشروع');
+
+    await backendRequest(
+        `/projects/${encodeURIComponent(validId)}`,
+        {
+            method: 'DELETE'
+        }
+    );
+
+    return {
+        success: true,
+        id: validId
+    };
 }
 
 
