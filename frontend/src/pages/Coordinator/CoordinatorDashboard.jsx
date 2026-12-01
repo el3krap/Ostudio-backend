@@ -619,9 +619,6 @@ export default function CoordinatorDashboard() {
                 <section className="dashboard-header">
 
                     <div className="header-content">
-                        <span className="eyebrow">
-                            COORDINATOR DASHBOARD
-                        </span>
 
                         <h1>لوحة التحكم</h1>
 
