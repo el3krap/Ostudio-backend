@@ -15,7 +15,6 @@ import Signup from './pages/Auth/Signup';
 import AdminDashboard from './pages/Admin/AdminDashboard';
 import AdminUsers from './pages/Admin/AdminUsers';
 import AdminProjects from './pages/Admin/AdminProjects';
-import AdminTasks from './pages/Admin/AdminTasks';
 
 // =========================
 // Manager
@@ -100,16 +99,6 @@ function App() {
                 <Route
                     path="/admin/projects/:projectId"
                     element={<AdminProjects />}
-                />
-
-                <Route
-                    path="/admin/tasks"
-                    element={<AdminTasks />}
-                />
-
-                <Route
-                    path="/admin/tasks/:taskId"
-                    element={<AdminTasks />}
                 />
 
 

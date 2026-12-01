@@ -671,8 +671,6 @@ export default function CoordinatorProjectDetails() {
 
                         <div>
 
-                            <span className="eyebrow">PROJECT DETAILS</span>
-
                             <h1>
                                 {project.projectName || project.name || 'مشروع بدون اسم'}
                             </h1>
