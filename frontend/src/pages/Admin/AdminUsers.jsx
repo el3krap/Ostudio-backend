@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import Navbar from '../../components/shared/Navbar';
-import NotificationBell from '../../components/shared/NotificationBell';
 import Loading from '../../components/shared/Loading';
 
 import {
@@ -22,6 +21,29 @@ import {
     logoutUser
 } from '../../services/authService';
 
+/* =========================================================
+   Constants
+========================================================= */
+
+const ROLE_ORDER = {
+    admin: 0,
+    manager: 1,
+    account_manager: 2,
+    coordinator: 3,
+    designer: 4
+};
+
+const ROLE_OPTIONS = [
+    { value: 'admin', label: 'Admin' },
+    { value: 'manager', label: 'Manager' },
+    { value: 'account_manager', label: 'Account Manager' },
+    { value: 'coordinator', label: 'Coordinator' },
+    { value: 'designer', label: 'Designer' }
+];
+
+const isActiveStatus = (status) =>
+    status === 'active' || status === 'approved';
+
 const AdminUsers = () => {
     const navigate = useNavigate();
 
@@ -31,6 +53,7 @@ const AdminUsers = () => {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState('');
+    const [modalError, setModalError] = useState('');
 
     const [searchTerm, setSearchTerm] = useState('');
     const [roleFilter, setRoleFilter] = useState('all');
@@ -39,9 +62,7 @@ const AdminUsers = () => {
     const [selectedUser, setSelectedUser] = useState(null);
 
     const [showEditModal, setShowEditModal] = useState(false);
-    const [showRoleModal, setShowRoleModal] = useState(false);
     const [showDeleteModal, setShowDeleteModal] = useState(false);
-    const [showRejectModal, setShowRejectModal] = useState(false);
 
     const [saving, setSaving] = useState(false);
     const [deleting, setDeleting] = useState(false);
@@ -50,10 +71,9 @@ const AdminUsers = () => {
     const [editForm, setEditForm] = useState({
         name: '',
         email: '',
-        status: 'active'
+        status: 'active',
+        role: 'designer'
     });
-
-    const [selectedRole, setSelectedRole] = useState('');
 
     /* =========================================================
        Current Admin
@@ -62,15 +82,7 @@ const AdminUsers = () => {
     useEffect(() => {
         const currentUser = getCurrentUser();
 
-        if (!currentUser) {
-            navigate('/login', {
-                replace: true
-            });
-
-            return;
-        }
-
-        if (currentUser.role !== 'admin') {
+        if (!currentUser || currentUser.role !== 'admin') {
             navigate('/login', {
                 replace: true
             });
@@ -99,43 +111,23 @@ const AdminUsers = () => {
         return [];
     };
 
-    const getUserId = (item) => {
-        return (
-            item?._id ||
-            item?.id ||
-            item?.mongoId
-        );
-    };
+    const getUserId = (item) =>
+        item?._id ||
+        item?.id ||
+        item?.mongoId;
 
-    const getUserName = (item) => {
-        return (
-            item?.name ||
-            item?.displayName ||
-            item?.email ||
-            'مستخدم بدون اسم'
-        );
-    };
+    const getUserName = (item) =>
+        item?.name ||
+        item?.displayName ||
+        item?.email ||
+        'مستخدم بدون اسم';
 
     const getRoleLabel = (role) => {
-        switch (role) {
-            case 'admin':
-                return 'Admin';
+        const found = ROLE_OPTIONS.find(
+            (option) => option.value === role
+        );
 
-            case 'manager':
-                return 'Manager';
-
-            case 'account_manager':
-                return 'Account Manager';
-
-            case 'coordinator':
-                return 'Coordinator';
-
-            case 'designer':
-                return 'Designer';
-
-            default:
-                return role || 'غير محدد';
-        }
+        return found?.label || role || 'غير محدد';
     };
 
     const getStatusLabel = (status) => {
@@ -148,6 +140,12 @@ const AdminUsers = () => {
 
             case 'pending':
                 return 'معلق';
+
+            case 'inactive':
+                return 'معطل';
+
+            case 'rejected':
+                return 'مرفوض';
 
             default:
                 return status || 'غير محدد';
@@ -177,39 +175,20 @@ const AdminUsers = () => {
     };
 
     const getStatusClass = (status) => {
-        switch (status) {
-            case 'active':
-            case 'approved':
-                return 'active';
-
-            case 'pending':
-                return 'pending';
-
-            default:
-                return 'inactive';
+        if (isActiveStatus(status)) {
+            return 'active';
         }
+
+        if (status === 'pending') {
+            return 'pending';
+        }
+
+        return 'inactive';
     };
 
-    const formatDate = (value) => {
-        if (!value) {
-            return 'غير محدد';
-        }
-
-        const date = new Date(value);
-
-        if (Number.isNaN(date.getTime())) {
-            return 'غير محدد';
-        }
-
-        return date.toLocaleDateString(
-            'ar-EG',
-            {
-                year: 'numeric',
-                month: 'short',
-                day: 'numeric'
-            }
-        );
-    };
+    const isCurrentAdmin = (item) =>
+        String(getUserId(item)) ===
+        String(getUserId(user));
 
     /* =========================================================
        Load Users
@@ -234,28 +213,21 @@ const AdminUsers = () => {
                     getPendingUsers().catch(() => [])
                 ]);
 
-                const allUsers =
-                    getArray(
-                        usersResponse,
-                        ['users', 'data']
-                    );
+                const allUsers = getArray(
+                    usersResponse,
+                    ['users', 'data']
+                );
 
-                const pendingUsers =
-                    getArray(
-                        pendingResponse,
-                        [
-                            'users',
-                            'pendingUsers',
-                            'data'
-                        ]
-                    );
+                const pendingUsers = getArray(
+                    pendingResponse,
+                    ['users', 'pendingUsers', 'data']
+                );
 
                 /*
                  * Merge without duplicating users.
                  * Pending users are included even if the
                  * normal users endpoint does not include them.
                  */
-
                 const map = new Map();
 
                 [
@@ -271,22 +243,12 @@ const AdminUsers = () => {
                         return;
                     }
 
-                    map.set(
-                        String(id),
-                        item
-                    );
+                    map.set(String(id), item);
                 });
 
-                setUsers(
-                    Array.from(
-                        map.values()
-                    )
-                );
+                setUsers(Array.from(map.values()));
             } catch (err) {
-                console.error(
-                    '❌ Admin Users Error:',
-                    err
-                );
+                console.error('❌ Admin Users Error:', err);
 
                 setError(
                     err?.message ||
@@ -309,48 +271,42 @@ const AdminUsers = () => {
     }, [user, loadUsers]);
 
     /* =========================================================
-       Filter Users
+       Filter + Sort
+       Order: Admin → Manager → Account Manager
+              → Coordinator → Designer
     ========================================================= */
 
     const filteredUsers = useMemo(() => {
-        const normalizedSearch =
-            searchTerm
-                .trim()
-                .toLowerCase();
+        const normalizedSearch = searchTerm
+            .trim()
+            .toLowerCase();
 
-        return users.filter((item) => {
+        const filtered = users.filter((item) => {
             const name =
                 item?.name ||
                 item?.displayName ||
                 '';
 
-            const email =
-                item?.email ||
-                '';
+            const email = item?.email || '';
 
-            const role =
-                getRoleLabel(item?.role);
+            const role = getRoleLabel(item?.role);
 
             const searchableText =
-                `${name} ${email} ${role}`
-                    .toLowerCase();
+                `${name} ${email} ${role}`.toLowerCase();
 
             const matchesSearch =
                 !normalizedSearch ||
-                searchableText.includes(
-                    normalizedSearch
-                );
+                searchableText.includes(normalizedSearch);
 
             const matchesRole =
                 roleFilter === 'all' ||
                 item?.role === roleFilter;
 
-            const normalizedStatus =
-                item?.status || '';
-
             const matchesStatus =
                 statusFilter === 'all' ||
-                normalizedStatus === statusFilter;
+                (statusFilter === 'active' &&
+                    isActiveStatus(item?.status)) ||
+                item?.status === statusFilter;
 
             return (
                 matchesSearch &&
@@ -358,6 +314,21 @@ const AdminUsers = () => {
                 matchesStatus
             );
         });
+
+        return [...filtered].sort((a, b) => {
+            const rankA = ROLE_ORDER[a?.role] ?? 99;
+            const rankB = ROLE_ORDER[b?.role] ?? 99;
+
+            if (rankA !== rankB) {
+                return rankA - rankB;
+            }
+
+            return getUserName(a).localeCompare(
+                getUserName(b),
+                'ar'
+            );
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [
         users,
         searchTerm,
@@ -372,33 +343,35 @@ const AdminUsers = () => {
     const totalUsers = users.length;
 
     const pendingUsers = users.filter(
-        (item) =>
-            item?.status === 'pending'
+        (item) => item?.status === 'pending'
     ).length;
 
     const activeUsers = users.filter(
-        (item) =>
-            item?.status === 'active' ||
-            item?.status === 'approved'
+        (item) => isActiveStatus(item?.status)
     ).length;
 
-    const designers = users.filter(
-        (item) =>
-            item?.role === 'designer'
-    ).length;
-
-    const coordinators = users.filter(
-        (item) =>
-            item?.role === 'coordinator'
+    const managers = users.filter(
+        (item) => item?.role === 'manager'
     ).length;
 
     const accountManagers = users.filter(
-        (item) =>
-            item?.role === 'account_manager'
+        (item) => item?.role === 'account_manager'
+    ).length;
+
+    const coordinators = users.filter(
+        (item) => item?.role === 'coordinator'
+    ).length;
+
+    const designers = users.filter(
+        (item) => item?.role === 'designer'
     ).length;
 
     /* =========================================================
        Edit User
+       - name / email  → updateUser
+       - role          → updateUserRole
+       - status        → activateUser / deactivateUser
+       - pending → active → approveUser
     ========================================================= */
 
     const openEditModal = (item) => {
@@ -410,14 +383,19 @@ const AdminUsers = () => {
                 item?.displayName ||
                 '',
 
-            email:
-                item?.email || '',
+            email: item?.email || '',
 
             status:
-                item?.status ||
-                'active'
+                item?.status === 'pending'
+                    ? 'pending'
+                    : isActiveStatus(item?.status)
+                        ? 'active'
+                        : 'inactive',
+
+            role: item?.role || 'designer'
         });
 
+        setModalError('');
         setShowEditModal(true);
     };
 
@@ -428,13 +406,11 @@ const AdminUsers = () => {
 
         setShowEditModal(false);
         setSelectedUser(null);
+        setModalError('');
     };
 
     const handleEditChange = (event) => {
-        const {
-            name,
-            value
-        } = event.target;
+        const { name, value } = event.target;
 
         setEditForm((previous) => ({
             ...previous,
@@ -449,48 +425,98 @@ const AdminUsers = () => {
             return;
         }
 
-        const userId =
-            getUserId(selectedUser);
+        const userId = getUserId(selectedUser);
 
         if (!userId) {
-            setError(
-                'تعذر تحديد المستخدم.'
-            );
-
+            setModalError('تعذر تحديد المستخدم.');
             return;
         }
 
+        const originalName =
+            selectedUser?.name ||
+            selectedUser?.displayName ||
+            '';
+
+        const originalEmail = selectedUser?.email || '';
+        const originalRole = selectedUser?.role || '';
+        const wasPending = selectedUser?.status === 'pending';
+
+        const nameChanged =
+            editForm.name.trim() !== originalName;
+
+        const emailChanged =
+            editForm.email.trim() !== originalEmail;
+
+        const roleChanged =
+            editForm.role !== originalRole;
+
         try {
             setSaving(true);
-            setError('');
+            setModalError('');
 
-            const response =
-                await updateUser(
-                    userId,
-                    {
-                        name:
-                            editForm.name,
+            let patch = {};
 
-                        email:
-                            editForm.email,
+            /* ---------- Pending signup request ---------- */
 
-                        status:
-                            editForm.status
-                    }
-                );
+            if (wasPending) {
+                if (nameChanged || emailChanged) {
+                    throw new Error(
+                        'لا يمكن تعديل الاسم أو البريد لطلب معلق. وافق على الطلب أولاً ثم عدّل البيانات.'
+                    );
+                }
 
-            const updatedUser =
-                response?.user ||
-                response?.data ||
-                response;
+                if (editForm.status === 'active') {
+                    await approveUser(
+                        userId,
+                        roleChanged ? editForm.role : null
+                    );
+
+                    patch = {
+                        status: 'active',
+                        role: editForm.role
+                    };
+                } else if (roleChanged) {
+                    throw new Error(
+                        'غيّر الحالة إلى نشط للموافقة على الطلب مع الدور الجديد.'
+                    );
+                }
+            } else {
+
+                /* ---------- Existing user ---------- */
+
+                if (nameChanged || emailChanged) {
+                    await updateUser(userId, {
+                        name: editForm.name.trim(),
+                        email: editForm.email.trim()
+                    });
+
+                    patch.name = editForm.name.trim();
+                    patch.email = editForm.email.trim();
+                }
+
+                if (roleChanged) {
+                    await updateUserRole(userId, editForm.role);
+
+                    patch.role = editForm.role;
+                }
+
+                const wasActive = isActiveStatus(selectedUser?.status);
+
+                if (editForm.status === 'active' && !wasActive) {
+                    await activateUser(userId);
+                    patch.status = 'active';
+                }
+
+                if (editForm.status === 'inactive' && wasActive) {
+                    await deactivateUser(userId);
+                    patch.status = 'inactive';
+                }
+            }
 
             setUsers((previous) =>
                 previous.map((item) =>
                     getUserId(item) === userId
-                        ? {
-                            ...item,
-                            ...(updatedUser || editForm)
-                        }
+                        ? { ...item, ...patch }
                         : item
                 )
             );
@@ -498,12 +524,9 @@ const AdminUsers = () => {
             setShowEditModal(false);
             setSelectedUser(null);
         } catch (err) {
-            console.error(
-                '❌ Update User Error:',
-                err
-            );
+            console.error('❌ Update User Error:', err);
 
-            setError(
+            setModalError(
                 err?.message ||
                 'حدث خطأ أثناء تحديث المستخدم.'
             );
@@ -513,328 +536,49 @@ const AdminUsers = () => {
     };
 
     /* =========================================================
-       Role Change
+       Activate / Deactivate
+       Deactivated account stays suspended until "تنشيط".
     ========================================================= */
 
-    const openRoleModal = (item) => {
-        setSelectedUser(item);
+    const handleToggleStatus = async (item) => {
+        const userId = getUserId(item);
 
-        setSelectedRole(
-            item?.role || ''
-        );
-
-        setShowRoleModal(true);
-    };
-
-    const closeRoleModal = () => {
-        if (saving) {
+        if (!userId || isCurrentAdmin(item)) {
             return;
         }
 
-        setShowRoleModal(false);
-        setSelectedUser(null);
-        setSelectedRole('');
-    };
-
-    const saveRole = async () => {
-        if (!selectedUser || !selectedRole) {
-            return;
-        }
-
-        const userId =
-            getUserId(selectedUser);
-
-        if (!userId) {
-            setError(
-                'تعذر تحديد المستخدم.'
-            );
-
-            return;
-        }
-
-        try {
-            setSaving(true);
-            setError('');
-
-            const response =
-                await updateUserRole(
-                    userId,
-                    selectedRole
-                );
-
-            const updatedUser =
-                response?.user ||
-                response?.data ||
-                {};
-
-            setUsers((previous) =>
-                previous.map((item) =>
-                    getUserId(item) === userId
-                        ? {
-                            ...item,
-                            role:
-                                updatedUser.role ||
-                                selectedRole
-                        }
-                        : item
-                )
-            );
-
-            setShowRoleModal(false);
-            setSelectedUser(null);
-            setSelectedRole('');
-        } catch (err) {
-            console.error(
-                '❌ Update Role Error:',
-                err
-            );
-
-            setError(
-                err?.message ||
-                'حدث خطأ أثناء تغيير الدور.'
-            );
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    /* =========================================================
-       Approve
-    ========================================================= */
-
-    const handleApprove = async (item) => {
-        const userId =
-            getUserId(item);
-
-        if (!userId) {
-            return;
-        }
+        const active = isActiveStatus(item?.status);
 
         try {
             setProcessingId(userId);
             setError('');
 
-            const response =
-                await approveUser(
-                    userId
-                );
-
-            const updatedUser =
-                response?.user ||
-                response?.data ||
-                {};
+            if (active) {
+                await deactivateUser(userId);
+            } else {
+                await activateUser(userId);
+            }
 
             setUsers((previous) =>
                 previous.map((current) =>
                     getUserId(current) === userId
                         ? {
                             ...current,
-                            ...updatedUser,
-                            status:
-                                updatedUser.status ||
-                                'active'
+                            status: active
+                                ? 'inactive'
+                                : 'active'
                         }
                         : current
                 )
             );
         } catch (err) {
-            console.error(
-                '❌ Approve User Error:',
-                err
-            );
+            console.error('❌ Toggle Status Error:', err);
 
             setError(
                 err?.message ||
-                'حدث خطأ أثناء الموافقة على المستخدم.'
-            );
-        } finally {
-            setProcessingId(null);
-        }
-    };
-
-    /* =========================================================
-       Reject
-    ========================================================= */
-
-    const openRejectModal = (item) => {
-        setSelectedUser(item);
-        setShowRejectModal(true);
-    };
-
-    const closeRejectModal = () => {
-        if (processingId) {
-            return;
-        }
-
-        setShowRejectModal(false);
-        setSelectedUser(null);
-    };
-
-    const confirmReject = async () => {
-        if (!selectedUser) {
-            return;
-        }
-
-        const userId =
-            getUserId(selectedUser);
-
-        if (!userId) {
-            return;
-        }
-
-        try {
-            setProcessingId(userId);
-            setError('');
-
-            await rejectUser(userId);
-
-            setUsers((previous) =>
-                previous.map((item) =>
-                    getUserId(item) === userId
-                        ? {
-                            ...item,
-                            status: 'rejected'
-                        }
-                        : item
-                )
-            );
-
-            setShowRejectModal(false);
-            setSelectedUser(null);
-        } catch (err) {
-            console.error(
-                '❌ Reject User Error:',
-                err
-            );
-
-            setError(
-                err?.message ||
-                'حدث خطأ أثناء رفض الطلب.'
-            );
-        } finally {
-            setProcessingId(null);
-        }
-    };
-
-    /* =========================================================
-       Activate
-    ========================================================= */
-
-    const handleActivate = async (item) => {
-        const userId =
-            getUserId(item);
-
-        if (!userId) {
-            return;
-        }
-
-        try {
-            setProcessingId(userId);
-            setError('');
-
-            const response =
-                await activateUser(
-                    userId
-                );
-
-            const updatedUser =
-                response?.user ||
-                response?.data ||
-                {};
-
-            setUsers((previous) =>
-                previous.map((current) =>
-                    getUserId(current) === userId
-                        ? {
-                            ...current,
-                            ...updatedUser,
-                            status:
-                                updatedUser.status ||
-                                'active'
-                        }
-                        : current
-                )
-            );
-        } catch (err) {
-            console.error(
-                '❌ Activate User Error:',
-                err
-            );
-
-            setError(
-                err?.message ||
-                'حدث خطأ أثناء تفعيل المستخدم.'
-            );
-        } finally {
-            setProcessingId(null);
-        }
-    };
-
-    /* =========================================================
-       Deactivate
-    ========================================================= */
-
-    const handleDeactivate = async (item) => {
-        const userId =
-            getUserId(item);
-
-        if (!userId) {
-            return;
-        }
-
-        /*
-         * Prevent accidentally deactivating the currently
-         * authenticated admin from this page.
-         */
-        if (
-            String(userId) ===
-            String(
-                getUserId(user)
-            )
-        ) {
-            setError(
-                'لا يمكنك تعطيل حساب الأدمن الحالي.'
-            );
-
-            return;
-        }
-
-        try {
-            setProcessingId(userId);
-            setError('');
-
-            const response =
-                await deactivateUser(
-                    userId
-                );
-
-            const updatedUser =
-                response?.user ||
-                response?.data ||
-                {};
-
-            setUsers((previous) =>
-                previous.map((current) =>
-                    getUserId(current) === userId
-                        ? {
-                            ...current,
-                            ...updatedUser,
-                            status:
-                                updatedUser.status ||
-                                'inactive'
-                        }
-                        : current
-                )
-            );
-        } catch (err) {
-            console.error(
-                '❌ Deactivate User Error:',
-                err
-            );
-
-            setError(
-                err?.message ||
-                'حدث خطأ أثناء تعطيل المستخدم.'
+                (active
+                    ? 'حدث خطأ أثناء تعطيل المستخدم.'
+                    : 'حدث خطأ أثناء تنشيط المستخدم.')
             );
         } finally {
             setProcessingId(null);
@@ -846,23 +590,13 @@ const AdminUsers = () => {
     ========================================================= */
 
     const openDeleteModal = (item) => {
-        const userId =
-            getUserId(item);
-
-        if (
-            String(userId) ===
-            String(
-                getUserId(user)
-            )
-        ) {
-            setError(
-                'لا يمكنك حذف حساب الأدمن الحالي.'
-            );
-
+        if (isCurrentAdmin(item)) {
+            setError('لا يمكنك حذف حساب الأدمن الحالي.');
             return;
         }
 
         setSelectedUser(item);
+        setModalError('');
         setShowDeleteModal(true);
     };
 
@@ -873,6 +607,7 @@ const AdminUsers = () => {
 
         setShowDeleteModal(false);
         setSelectedUser(null);
+        setModalError('');
     };
 
     const confirmDelete = async () => {
@@ -880,8 +615,7 @@ const AdminUsers = () => {
             return;
         }
 
-        const userId =
-            getUserId(selectedUser);
+        const userId = getUserId(selectedUser);
 
         if (!userId) {
             return;
@@ -889,26 +623,27 @@ const AdminUsers = () => {
 
         try {
             setDeleting(true);
-            setError('');
+            setModalError('');
 
-            await deleteUser(userId);
+            if (selectedUser?.status === 'pending') {
+                // طلب تسجيل لسه ما اتوافقش عليه
+                await rejectUser(userId);
+            } else {
+                await deleteUser(userId);
+            }
 
             setUsers((previous) =>
                 previous.filter(
-                    (item) =>
-                        getUserId(item) !== userId
+                    (item) => getUserId(item) !== userId
                 )
             );
 
             setShowDeleteModal(false);
             setSelectedUser(null);
         } catch (err) {
-            console.error(
-                '❌ Delete User Error:',
-                err
-            );
+            console.error('❌ Delete User Error:', err);
 
-            setError(
+            setModalError(
                 err?.message ||
                 'حدث خطأ أثناء حذف المستخدم.'
             );
@@ -925,10 +660,7 @@ const AdminUsers = () => {
         try {
             await logoutUser();
         } catch (err) {
-            console.error(
-                '❌ Logout Error:',
-                err
-            );
+            console.error('❌ Logout Error:', err);
         } finally {
             navigate('/login', {
                 replace: true
@@ -949,6 +681,12 @@ const AdminUsers = () => {
         );
     }
 
+    const editingSelf =
+        selectedUser && isCurrentAdmin(selectedUser);
+
+    const editingPending =
+        selectedUser?.status === 'pending';
+
     return (
         <div className="admin-users-page">
 
@@ -960,40 +698,18 @@ const AdminUsers = () => {
             <main className="admin-users-content">
 
                 {/* =================================================
-                    Header
+                    Header (buttons only)
                 ================================================= */}
 
                 <section className="page-header">
 
-                    <div>
-
-                        <span className="eyebrow">
-                            ADMIN / USERS
-                        </span>
-
-                        <h1>
-                            إدارة المستخدمين
-                        </h1>
-
-                        <p>
-                            إدارة الحسابات والأدوار وحالات المستخدمين.
-                        </p>
-
-                    </div>
-
                     <div className="header-actions">
-
-                        <NotificationBell
-                            user={user}
-                        />
 
                         <button
                             type="button"
                             className="dashboard-button"
                             onClick={() =>
-                                navigate(
-                                    '/admin/dashboard'
-                                )
+                                navigate('/admin/dashboard')
                             }
                         >
                             لوحة التحكم
@@ -1002,9 +718,7 @@ const AdminUsers = () => {
                         <button
                             type="button"
                             className="refresh-button"
-                            onClick={() =>
-                                loadUsers(false)
-                            }
+                            onClick={() => loadUsers(false)}
                             disabled={refreshing}
                         >
                             {refreshing
@@ -1023,19 +737,13 @@ const AdminUsers = () => {
                 {error && (
                     <div className="error-box">
 
-                        <span>
-                            ⚠️
-                        </span>
+                        <span>⚠️</span>
 
-                        <span>
-                            {error}
-                        </span>
+                        <span>{error}</span>
 
                         <button
                             type="button"
-                            onClick={() =>
-                                setError('')
-                            }
+                            onClick={() => setError('')}
                         >
                             ×
                         </button>
@@ -1044,79 +752,40 @@ const AdminUsers = () => {
                 )}
 
                 {/* =================================================
-                    Statistics
+                    Statistics (3 cards)
                 ================================================= */}
 
                 <section className="stats">
 
                     <div className="stat-card">
 
-                        <div className="stat-icon">
-                            👥
-                        </div>
+                        <div className="stat-icon">👥</div>
 
                         <div>
-                            <span>
-                                إجمالي المستخدمين
-                            </span>
-
-                            <strong>
-                                {totalUsers}
-                            </strong>
+                            <span>إجمالي المستخدمين</span>
+                            <strong>{totalUsers}</strong>
                         </div>
 
                     </div>
 
                     <div className="stat-card">
 
-                        <div className="stat-icon">
-                            ⏳
-                        </div>
+                        <div className="stat-icon">⏳</div>
 
                         <div>
-                            <span>
-                                طلبات معلقة
-                            </span>
-
-                            <strong>
-                                {pendingUsers}
-                            </strong>
+                            <span>طلبات معلقة</span>
+                            <strong>{pendingUsers}</strong>
                         </div>
 
                     </div>
 
                     <div className="stat-card">
 
-                        <div className="stat-icon">
-                            ✓
-                        </div>
+                        <div className="stat-icon">✓</div>
 
                         <div>
-                            <span>
-                                حسابات نشطة
-                            </span>
-
-                            <strong>
-                                {activeUsers}
-                            </strong>
-                        </div>
-
-                    </div>
-
-                    <div className="stat-card">
-
-                        <div className="stat-icon">
-                            🎨
-                        </div>
-
-                        <div>
-                            <span>
-                                Designers
-                            </span>
-
-                            <strong>
-                                {designers}
-                            </strong>
+                            <span>حسابات نشطة</span>
+                            <strong>{activeUsers}</strong>
                         </div>
 
                     </div>
@@ -1124,39 +793,29 @@ const AdminUsers = () => {
                 </section>
 
                 {/* =================================================
-                    Role Summary
+                    Role Counts
                 ================================================= */}
 
                 <section className="role-summary">
 
                     <div>
-                        <span>
-                            Coordinators
-                        </span>
-
-                        <strong>
-                            {coordinators}
-                        </strong>
+                        <span>عدد الـ Managers</span>
+                        <strong>{managers}</strong>
                     </div>
 
                     <div>
-                        <span>
-                            Account Managers
-                        </span>
-
-                        <strong>
-                            {accountManagers}
-                        </strong>
+                        <span>عدد الـ Account Managers</span>
+                        <strong>{accountManagers}</strong>
                     </div>
 
                     <div>
-                        <span>
-                            Designers
-                        </span>
+                        <span>عدد الـ Coordinators</span>
+                        <strong>{coordinators}</strong>
+                    </div>
 
-                        <strong>
-                            {designers}
-                        </strong>
+                    <div>
+                        <span>عدد الـ Designers</span>
+                        <strong>{designers}</strong>
                     </div>
 
                 </section>
@@ -1169,17 +828,13 @@ const AdminUsers = () => {
 
                     <div className="search-box">
 
-                        <span>
-                            🔎
-                        </span>
+                        <span>🔎</span>
 
                         <input
                             type="text"
                             value={searchTerm}
                             onChange={(event) =>
-                                setSearchTerm(
-                                    event.target.value
-                                )
+                                setSearchTerm(event.target.value)
                             }
                             placeholder="ابحث بالاسم أو البريد أو الدور..."
                         />
@@ -1187,9 +842,7 @@ const AdminUsers = () => {
                         {searchTerm && (
                             <button
                                 type="button"
-                                onClick={() =>
-                                    setSearchTerm('')
-                                }
+                                onClick={() => setSearchTerm('')}
                             >
                                 ×
                             </button>
@@ -1200,59 +853,31 @@ const AdminUsers = () => {
                     <select
                         value={roleFilter}
                         onChange={(event) =>
-                            setRoleFilter(
-                                event.target.value
-                            )
+                            setRoleFilter(event.target.value)
                         }
                     >
-                        <option value="all">
-                            كل الأدوار
-                        </option>
+                        <option value="all">كل الأدوار</option>
 
-                        <option value="admin">
-                            Admin
-                        </option>
-
-                        <option value="manager">
-                            Manager
-                        </option>
-
-                        <option value="account_manager">
-                            Account Manager
-                        </option>
-
-                        <option value="coordinator">
-                            Coordinator
-                        </option>
-
-                        <option value="designer">
-                            Designer
-                        </option>
+                        {ROLE_OPTIONS.map((option) => (
+                            <option
+                                key={option.value}
+                                value={option.value}
+                            >
+                                {option.label}
+                            </option>
+                        ))}
                     </select>
 
                     <select
                         value={statusFilter}
                         onChange={(event) =>
-                            setStatusFilter(
-                                event.target.value
-                            )
+                            setStatusFilter(event.target.value)
                         }
                     >
-                        <option value="all">
-                            كل الحالات
-                        </option>
-
-                        <option value="pending">
-                            Pending
-                        </option>
-
-                        <option value="active">
-                            Active
-                        </option>
-
-                        <option value="approved">
-                            Approved
-                        </option>
+                        <option value="all">كل الحالات</option>
+                        <option value="pending">معلق</option>
+                        <option value="active">نشط</option>
+                        <option value="inactive">معطل</option>
                     </select>
 
                 </section>
@@ -1265,14 +890,10 @@ const AdminUsers = () => {
 
                     <div className="results-header">
 
-                        <strong>
-                            المستخدمين
-                        </strong>
+                        <strong>المستخدمين</strong>
 
                         <span>
-                            {filteredUsers.length}
-                            {' '}
-                            نتيجة
+                            {filteredUsers.length} نتيجة
                         </span>
 
                     </div>
@@ -1281,13 +902,9 @@ const AdminUsers = () => {
 
                         <div className="empty-state">
 
-                            <div className="empty-icon">
-                                👥
-                            </div>
+                            <div className="empty-icon">👥</div>
 
-                            <h2>
-                                لا يوجد مستخدمون
-                            </h2>
+                            <h2>لا يوجد مستخدمون</h2>
 
                             <p>
                                 لا توجد حسابات مطابقة
@@ -1302,164 +919,102 @@ const AdminUsers = () => {
 
                             <div className="table-row table-head">
 
-                                <span>
-                                    المستخدم
-                                </span>
-
-                                <span>
-                                    الدور
-                                </span>
-
-                                <span>
-                                    الحالة
-                                </span>
-
-                                <span>
-                                    تاريخ التسجيل
-                                </span>
-
-                                <span>
-                                    الإجراءات
-                                </span>
+                                <span>المستخدم</span>
+                                <span>الدور</span>
+                                <span>الحالة</span>
+                                <span>الإجراءات</span>
 
                             </div>
 
-                            {filteredUsers.map(
-                                (item) => {
+                            {filteredUsers.map((item) => {
+                                const userId = getUserId(item);
 
-                                    const userId =
-                                        getUserId(
-                                            item
-                                        );
+                                const isProcessing =
+                                    processingId === userId;
 
-                                    const isProcessing =
-                                        processingId ===
-                                        userId;
+                                const self = isCurrentAdmin(item);
 
-                                    const isCurrentAdmin =
-                                        String(userId) ===
-                                        String(
-                                            getUserId(
-                                                user
-                                            )
-                                        );
+                                const active = isActiveStatus(
+                                    item?.status
+                                );
 
-                                    return (
-                                        <div
-                                            className="table-row"
-                                            key={
-                                                userId ||
-                                                item?.email
-                                            }
-                                        >
+                                const pending =
+                                    item?.status === 'pending';
 
-                                            <div className="user-cell">
+                                return (
+                                    <div
+                                        className="table-row"
+                                        key={userId || item?.email}
+                                    >
 
-                                                <div className="avatar">
+                                        <div className="user-cell">
 
-                                                    {getUserName(
-                                                        item
-                                                    )
-                                                        .charAt(0)
-                                                        .toUpperCase()}
+                                            <div className="avatar">
+                                                {getUserName(item)
+                                                    .charAt(0)
+                                                    .toUpperCase()}
+                                            </div>
 
-                                                </div>
+                                            <div>
 
-                                                <div>
+                                                <strong>
+                                                    {getUserName(item)}
+                                                </strong>
 
-                                                    <strong>
-                                                        {getUserName(
-                                                            item
-                                                        )}
-                                                    </strong>
-
-                                                    <span>
-                                                        {item?.email ||
-                                                            'بدون بريد'}
-                                                    </span>
-
-                                                </div>
+                                                <span>
+                                                    {item?.email ||
+                                                        'بدون بريد'}
+                                                </span>
 
                                             </div>
 
-                                            <span>
+                                        </div>
 
-                                                <span
-                                                    className={`role-badge ${getRoleClass(
-                                                        item?.role
-                                                    )}`}
-                                                >
-                                                    {getRoleLabel(
-                                                        item?.role
-                                                    )}
-                                                </span>
-
+                                        <span>
+                                            <span
+                                                className={`role-badge ${getRoleClass(
+                                                    item?.role
+                                                )}`}
+                                            >
+                                                {getRoleLabel(item?.role)}
                                             </span>
+                                        </span>
 
-                                            <span>
-
-                                                <span
-                                                    className={`status-badge ${getStatusClass(
-                                                        item?.status
-                                                    )}`}
-                                                >
-                                                    {getStatusLabel(
-                                                        item?.status
-                                                    )}
-                                                </span>
-
-                                            </span>
-
-                                            <span className="date-cell">
-                                                {formatDate(
-                                                    item?.createdAt
+                                        <span>
+                                            <span
+                                                className={`status-badge ${getStatusClass(
+                                                    item?.status
+                                                )}`}
+                                            >
+                                                {getStatusLabel(
+                                                    item?.status
                                                 )}
                                             </span>
+                                        </span>
 
-                                            <div className="actions">
+                                        <div className="actions">
 
-                                                {item?.status ===
-                                                    'pending' && (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            className="approve"
-                                                            onClick={() =>
-                                                                handleApprove(
-                                                                    item
-                                                                )
-                                                            }
-                                                            disabled={
-                                                                isProcessing
-                                                            }
-                                                        >
-                                                            {isProcessing
-                                                                ? '...'
-                                                                : 'قبول'}
-                                                        </button>
+                                            <button
+                                                type="button"
+                                                className="edit"
+                                                onClick={() =>
+                                                    openEditModal(item)
+                                                }
+                                                disabled={isProcessing}
+                                            >
+                                                تعديل
+                                            </button>
 
-                                                        <button
-                                                            type="button"
-                                                            className="reject"
-                                                            onClick={() =>
-                                                                openRejectModal(
-                                                                    item
-                                                                )
-                                                            }
-                                                            disabled={
-                                                                isProcessing
-                                                            }
-                                                        >
-                                                            رفض
-                                                        </button>
-                                                    </>
-                                                )}
-
+                                            {!self && !pending && (
                                                 <button
                                                     type="button"
-                                                    className="edit"
+                                                    className={
+                                                        active
+                                                            ? 'deactivate'
+                                                            : 'activate'
+                                                    }
                                                     onClick={() =>
-                                                        openEditModal(
+                                                        handleToggleStatus(
                                                             item
                                                         )
                                                     }
@@ -1467,93 +1022,36 @@ const AdminUsers = () => {
                                                         isProcessing
                                                     }
                                                 >
-                                                    تعديل
+                                                    {isProcessing
+                                                        ? '...'
+                                                        : active
+                                                            ? 'تعطيل'
+                                                            : 'تنشيط'}
                                                 </button>
+                                            )}
 
-                                                {!isCurrentAdmin && (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            className="role"
-                                                            onClick={() =>
-                                                                openRoleModal(
-                                                                    item
-                                                                )
-                                                            }
-                                                            disabled={
-                                                                isProcessing
-                                                            }
-                                                        >
-                                                            الدور
-                                                        </button>
-
-                                                        {(item?.status ===
-                                                            'active' ||
-                                                            item?.status ===
-                                                                'approved') && (
-                                                            <button
-                                                                type="button"
-                                                                className="deactivate"
-                                                                onClick={() =>
-                                                                    handleDeactivate(
-                                                                        item
-                                                                    )
-                                                                }
-                                                                disabled={
-                                                                    isProcessing
-                                                                }
-                                                            >
-                                                                {isProcessing
-                                                                    ? '...'
-                                                                    : 'تعطيل'}
-                                                            </button>
-                                                        )}
-
-                                                        {item?.status !==
-                                                            'active' &&
-                                                            item?.status !==
-                                                                'approved' && (
-                                                            <button
-                                                                type="button"
-                                                                className="activate"
-                                                                onClick={() =>
-                                                                    handleActivate(
-                                                                        item
-                                                                    )
-                                                                }
-                                                                disabled={
-                                                                    isProcessing
-                                                                }
-                                                            >
-                                                                {isProcessing
-                                                                    ? '...'
-                                                                    : 'تفعيل'}
-                                                            </button>
-                                                        )}
-
-                                                        <button
-                                                            type="button"
-                                                            className="delete"
-                                                            onClick={() =>
-                                                                openDeleteModal(
-                                                                    item
-                                                                )
-                                                            }
-                                                            disabled={
-                                                                isProcessing
-                                                            }
-                                                        >
-                                                            حذف
-                                                        </button>
-                                                    </>
-                                                )}
-
-                                            </div>
+                                            {!self && (
+                                                <button
+                                                    type="button"
+                                                    className="delete"
+                                                    onClick={() =>
+                                                        openDeleteModal(
+                                                            item
+                                                        )
+                                                    }
+                                                    disabled={
+                                                        isProcessing
+                                                    }
+                                                >
+                                                    حذف
+                                                </button>
+                                            )}
 
                                         </div>
-                                    );
-                                }
-                            )}
+
+                                    </div>
+                                );
+                            })}
 
                         </div>
                     )}
@@ -1570,10 +1068,7 @@ const AdminUsers = () => {
                 <div
                     className="modal-overlay"
                     onMouseDown={(event) => {
-                        if (
-                            event.target ===
-                            event.currentTarget
-                        ) {
+                        if (event.target === event.currentTarget) {
                             closeEditModal();
                         }
                     }}
@@ -1589,9 +1084,7 @@ const AdminUsers = () => {
                                     EDIT USER
                                 </span>
 
-                                <h2>
-                                    تعديل المستخدم
-                                </h2>
+                                <h2>تعديل المستخدم</h2>
 
                             </div>
 
@@ -1605,24 +1098,24 @@ const AdminUsers = () => {
 
                         </div>
 
+                        {modalError && (
+                            <div className="modal-error">
+                                ⚠️ {modalError}
+                            </div>
+                        )}
+
                         <form onSubmit={saveUser}>
 
                             <div className="form-grid">
 
                                 <label>
 
-                                    <span>
-                                        الاسم
-                                    </span>
+                                    <span>الاسم</span>
 
                                     <input
                                         name="name"
-                                        value={
-                                            editForm.name
-                                        }
-                                        onChange={
-                                            handleEditChange
-                                        }
+                                        value={editForm.name}
+                                        onChange={handleEditChange}
                                         required
                                     />
 
@@ -1630,19 +1123,13 @@ const AdminUsers = () => {
 
                                 <label>
 
-                                    <span>
-                                        البريد الإلكتروني
-                                    </span>
+                                    <span>البريد الإلكتروني</span>
 
                                     <input
                                         type="email"
                                         name="email"
-                                        value={
-                                            editForm.email
-                                        }
-                                        onChange={
-                                            handleEditChange
-                                        }
+                                        value={editForm.email}
+                                        onChange={handleEditChange}
                                         required
                                     />
 
@@ -1650,47 +1137,60 @@ const AdminUsers = () => {
 
                                 <label>
 
-                                    <span>
-                                        الحالة
-                                    </span>
+                                    <span>الحالة</span>
 
                                     <select
                                         name="status"
-                                        value={
-                                            editForm.status
-                                        }
-                                        onChange={
-                                            handleEditChange
-                                        }
+                                        value={editForm.status}
+                                        onChange={handleEditChange}
+                                        disabled={editingSelf}
                                     >
-                                        <option value="pending">
-                                            Pending
-                                        </option>
+                                        {editingPending ? (
+                                            <>
+                                                <option value="pending">
+                                                    معلق
+                                                </option>
 
-                                        <option value="active">
-                                            Active
-                                        </option>
+                                                <option value="active">
+                                                    نشط (موافقة)
+                                                </option>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <option value="active">
+                                                    نشط
+                                                </option>
 
-                                        <option value="approved">
-                                            Approved
-                                        </option>
+                                                <option value="inactive">
+                                                    معطل
+                                                </option>
+                                            </>
+                                        )}
                                     </select>
 
                                 </label>
 
-                            </div>
+                                <label>
 
-                            <div className="modal-info">
+                                    <span>الدور</span>
 
-                                <span>
-                                    الدور الحالي
-                                </span>
+                                    <select
+                                        name="role"
+                                        value={editForm.role}
+                                        onChange={handleEditChange}
+                                        disabled={editingSelf}
+                                    >
+                                        {ROLE_OPTIONS.map((option) => (
+                                            <option
+                                                key={option.value}
+                                                value={option.value}
+                                            >
+                                                {option.label}
+                                            </option>
+                                        ))}
+                                    </select>
 
-                                <strong>
-                                    {getRoleLabel(
-                                        selectedUser?.role
-                                    )}
-                                </strong>
+                                </label>
 
                             </div>
 
@@ -1699,9 +1199,7 @@ const AdminUsers = () => {
                                 <button
                                     type="button"
                                     className="cancel-button"
-                                    onClick={
-                                        closeEditModal
-                                    }
+                                    onClick={closeEditModal}
                                     disabled={saving}
                                 >
                                     إلغاء
@@ -1727,230 +1225,6 @@ const AdminUsers = () => {
             )}
 
             {/* =====================================================
-                Role Modal
-            ===================================================== */}
-
-            {showRoleModal && selectedUser && (
-                <div
-                    className="modal-overlay"
-                    onMouseDown={(event) => {
-                        if (
-                            event.target ===
-                            event.currentTarget
-                        ) {
-                            closeRoleModal();
-                        }
-                    }}
-                >
-
-                    <div className="modal small-modal">
-
-                        <div className="modal-header">
-
-                            <div>
-
-                                <span className="eyebrow">
-                                    CHANGE ROLE
-                                </span>
-
-                                <h2>
-                                    تغيير الدور
-                                </h2>
-
-                            </div>
-
-                            <button
-                                type="button"
-                                onClick={closeRoleModal}
-                                disabled={saving}
-                            >
-                                ×
-                            </button>
-
-                        </div>
-
-                        <div className="selected-user">
-
-                            <div className="avatar large">
-                                {getUserName(
-                                    selectedUser
-                                )
-                                    .charAt(0)
-                                    .toUpperCase()}
-                            </div>
-
-                            <div>
-
-                                <strong>
-                                    {getUserName(
-                                        selectedUser
-                                    )}
-                                </strong>
-
-                                <span>
-                                    {selectedUser?.email}
-                                </span>
-
-                            </div>
-
-                        </div>
-
-                        <label className="role-select">
-
-                            <span>
-                                الدور الجديد
-                            </span>
-
-                            <select
-                                value={selectedRole}
-                                onChange={(event) =>
-                                    setSelectedRole(
-                                        event.target.value
-                                    )
-                                }
-                            >
-                                <option value="">
-                                    اختر الدور
-                                </option>
-
-                                <option value="admin">
-                                    Admin
-                                </option>
-
-                                <option value="manager">
-                                    Manager
-                                </option>
-
-                                <option value="account_manager">
-                                    Account Manager
-                                </option>
-
-                                <option value="coordinator">
-                                    Coordinator
-                                </option>
-
-                                <option value="designer">
-                                    Designer
-                                </option>
-                            </select>
-
-                        </label>
-
-                        <div className="modal-actions">
-
-                            <button
-                                type="button"
-                                className="cancel-button"
-                                onClick={closeRoleModal}
-                                disabled={saving}
-                            >
-                                إلغاء
-                            </button>
-
-                            <button
-                                type="button"
-                                className="save-button"
-                                onClick={saveRole}
-                                disabled={
-                                    saving ||
-                                    !selectedRole
-                                }
-                            >
-                                {saving
-                                    ? 'جاري الحفظ...'
-                                    : 'حفظ الدور'}
-                            </button>
-
-                        </div>
-
-                    </div>
-
-                </div>
-            )}
-
-            {/* =====================================================
-                Reject Modal
-            ===================================================== */}
-
-            {showRejectModal && selectedUser && (
-                <div
-                    className="modal-overlay"
-                    onMouseDown={(event) => {
-                        if (
-                            event.target ===
-                            event.currentTarget
-                        ) {
-                            closeRejectModal();
-                        }
-                    }}
-                >
-
-                    <div className="delete-modal">
-
-                        <div className="delete-icon">
-                            ⚠️
-                        </div>
-
-                        <h2>
-                            رفض طلب الحساب؟
-                        </h2>
-
-                        <p>
-                            سيتم رفض طلب:
-                        </p>
-
-                        <strong>
-                            {getUserName(
-                                selectedUser
-                            )}
-                        </strong>
-
-                        <p>
-                            {selectedUser?.email}
-                        </p>
-
-                        <div className="modal-actions">
-
-                            <button
-                                type="button"
-                                className="cancel-button"
-                                onClick={
-                                    closeRejectModal
-                                }
-                                disabled={
-                                    Boolean(
-                                        processingId
-                                    )
-                                }
-                            >
-                                إلغاء
-                            </button>
-
-                            <button
-                                type="button"
-                                className="danger-confirm"
-                                onClick={
-                                    confirmReject
-                                }
-                                disabled={
-                                    Boolean(
-                                        processingId
-                                    )
-                                }
-                            >
-                                {processingId
-                                    ? 'جاري الرفض...'
-                                    : 'رفض الطلب'}
-                            </button>
-
-                        </div>
-
-                    </div>
-
-                </div>
-            )}
-
-            {/* =====================================================
                 Delete Modal
             ===================================================== */}
 
@@ -1958,10 +1232,7 @@ const AdminUsers = () => {
                 <div
                     className="modal-overlay"
                     onMouseDown={(event) => {
-                        if (
-                            event.target ===
-                            event.currentTarget
-                        ) {
+                        if (event.target === event.currentTarget) {
                             closeDeleteModal();
                         }
                     }}
@@ -1969,56 +1240,40 @@ const AdminUsers = () => {
 
                     <div className="delete-modal">
 
-                        <div className="delete-icon">
-                            🗑️
-                        </div>
+                        <div className="delete-icon">🗑️</div>
 
-                        <h2>
-                            حذف المستخدم؟
-                        </h2>
-
-                        <p>
-                            أنت على وشك حذف:
-                        </p>
+                        <h2>هل تريد حذف الحساب نهائيا؟</h2>
 
                         <strong>
-                            {getUserName(
-                                selectedUser
-                            )}
+                            {getUserName(selectedUser)}
                         </strong>
 
-                        <p>
-                            {selectedUser?.email}
-                        </p>
+                        <p>{selectedUser?.email}</p>
 
-                        <p className="delete-warning">
-                            هذا الإجراء لا يمكن التراجع عنه.
-                        </p>
+                        {modalError && (
+                            <div className="modal-error">
+                                ⚠️ {modalError}
+                            </div>
+                        )}
 
-                        <div className="modal-actions">
-
-                            <button
-                                type="button"
-                                className="cancel-button"
-                                onClick={
-                                    closeDeleteModal
-                                }
-                                disabled={deleting}
-                            >
-                                إلغاء
-                            </button>
+                        <div className="modal-actions center">
 
                             <button
                                 type="button"
                                 className="danger-confirm"
-                                onClick={
-                                    confirmDelete
-                                }
+                                onClick={confirmDelete}
                                 disabled={deleting}
                             >
-                                {deleting
-                                    ? 'جاري الحذف...'
-                                    : 'حذف المستخدم'}
+                                {deleting ? '...' : 'Yes'}
+                            </button>
+
+                            <button
+                                type="button"
+                                className="cancel-button"
+                                onClick={closeDeleteModal}
+                                disabled={deleting}
+                            >
+                                No
                             </button>
 
                         </div>
@@ -2036,96 +1291,51 @@ const AdminUsers = () => {
 
                 .admin-users-page {
                     min-height: 100vh;
-
                     background: #f7f7f8;
-
                     color: #111827;
-
                     direction: rtl;
                 }
 
                 .admin-users-content {
-                    width: min(
-                        1500px,
-                        calc(100% - 48px)
-                    );
-
+                    width: min(1500px, calc(100% - 48px));
                     margin: 0 auto;
-
                     padding: 40px 0 70px;
                 }
 
                 .page-header {
                     display: flex;
-                    align-items: flex-end;
-                    justify-content: space-between;
-
-                    gap: 25px;
-
-                    margin-bottom: 30px;
+                    align-items: center;
+                    justify-content: flex-start;
+                    margin-bottom: 24px;
                 }
 
                 .eyebrow {
                     display: inline-block;
-
                     margin-bottom: 8px;
-
                     color: #9ca3af;
-
                     font-size: 10px;
                     font-weight: 800;
-
                     letter-spacing: 1.7px;
-
                     direction: ltr;
-                }
-
-                .page-header h1 {
-                    margin: 0;
-
-                    font-size: clamp(
-                        28px,
-                        4vw,
-                        40px
-                    );
-
-                    font-weight: 800;
-
-                    letter-spacing: -1px;
-                }
-
-                .page-header p {
-                    margin: 8px 0 0;
-
-                    color: #6b7280;
-
-                    font-size: 13px;
                 }
 
                 .header-actions {
                     display: flex;
                     align-items: center;
-
                     gap: 8px;
                 }
 
                 .dashboard-button,
                 .refresh-button {
                     min-height: 41px;
-
                     padding: 0 14px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 8px;
-
                     background: #ffffff;
                     color: #111827;
-
                     font-family: inherit;
-
                     font-size: 10px;
                     font-weight: 700;
-
                     cursor: pointer;
                 }
 
@@ -2136,193 +1346,136 @@ const AdminUsers = () => {
 
                 .refresh-button:disabled {
                     opacity: 0.6;
-
                     cursor: not-allowed;
                 }
 
                 .error-box {
                     margin-bottom: 20px;
-
                     padding: 13px 16px;
-
                     display: flex;
                     align-items: center;
-
                     gap: 9px;
-
                     border: 1px solid #fecaca;
                     border-radius: 9px;
-
                     background: #fef2f2;
                     color: #991b1b;
-
                     font-size: 12px;
                 }
 
                 .error-box button {
                     margin-right: auto;
-
                     border: none;
-
                     background: transparent;
-
                     color: #991b1b;
-
                     font-size: 20px;
-
                     cursor: pointer;
                 }
 
                 .stats {
                     display: grid;
-
-                    grid-template-columns:
-                        repeat(4, 1fr);
-
+                    grid-template-columns: repeat(3, 1fr);
                     gap: 14px;
-
                     margin-bottom: 14px;
                 }
 
                 .stat-card {
                     min-height: 95px;
-
                     padding: 17px;
-
                     display: flex;
                     align-items: center;
-
                     gap: 13px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 11px;
-
                     background: #ffffff;
                 }
 
                 .stat-icon {
                     width: 42px;
                     height: 42px;
-
                     flex-shrink: 0;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
                     border-radius: 9px;
-
                     background: #f3f4f6;
-
                     font-size: 18px;
                 }
 
                 .stat-card span {
                     display: block;
-
                     margin-bottom: 5px;
-
                     color: #6b7280;
-
                     font-size: 10px;
                 }
 
                 .stat-card strong {
                     display: block;
-
                     font-size: 25px;
-
                     line-height: 1;
                 }
 
                 .role-summary {
                     display: grid;
-
-                    grid-template-columns:
-                        repeat(3, 1fr);
-
+                    grid-template-columns: repeat(4, 1fr);
                     gap: 10px;
-
                     margin-bottom: 20px;
                 }
 
                 .role-summary > div {
-                    padding: 12px 15px;
-
+                    padding: 14px 16px;
                     display: flex;
                     align-items: center;
                     justify-content: space-between;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 9px;
-
                     background: #ffffff;
                 }
 
                 .role-summary span {
                     color: #6b7280;
-
                     font-size: 10px;
                 }
 
                 .role-summary strong {
-                    font-size: 17px;
+                    font-size: 18px;
                 }
 
                 .filters {
                     padding: 14px;
-
                     display: flex;
                     align-items: center;
-
                     gap: 10px;
-
                     margin-bottom: 18px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 11px;
-
                     background: #ffffff;
                 }
 
                 .search-box {
                     min-width: 260px;
-
                     flex: 1;
-
                     height: 40px;
-
                     display: flex;
                     align-items: center;
-
                     gap: 8px;
-
                     padding: 0 11px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 8px;
-
                     background: #ffffff;
                 }
 
                 .search-box > span {
                     color: #9ca3af;
-
                     font-size: 14px;
                 }
 
                 .search-box input {
                     width: 100%;
-
                     border: none;
                     outline: none;
-
                     background: transparent;
-
                     color: #111827;
-
                     font-family: inherit;
-
                     font-size: 11px;
                 }
 
@@ -2332,44 +1485,30 @@ const AdminUsers = () => {
 
                 .search-box button {
                     border: none;
-
                     background: transparent;
-
                     color: #9ca3af;
-
                     font-size: 18px;
-
                     cursor: pointer;
                 }
 
                 .filters select {
                     min-width: 155px;
-
                     height: 40px;
-
                     padding: 0 10px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 8px;
-
                     outline: none;
-
                     background: #ffffff;
                     color: #374151;
-
                     font-family: inherit;
-
                     font-size: 10px;
-
                     cursor: pointer;
                 }
 
                 .results-header {
                     display: flex;
                     align-items: center;
-
                     gap: 9px;
-
                     margin-bottom: 12px;
                 }
 
@@ -2379,40 +1518,24 @@ const AdminUsers = () => {
 
                 .results-header span {
                     color: #9ca3af;
-
                     font-size: 10px;
                 }
 
                 .users-table {
                     overflow-x: auto;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 12px;
-
                     background: #ffffff;
                 }
 
                 .table-row {
-                    min-width: 1100px;
-
+                    min-width: 760px;
                     display: grid;
-
-                    grid-template-columns:
-                        1.5fr
-                        1fr
-                        0.8fr
-                        0.9fr
-                        2.1fr;
-
+                    grid-template-columns: 1.7fr 1fr 0.8fr 1.5fr;
                     align-items: center;
-
                     gap: 12px;
-
                     padding: 13px 16px;
-
-                    border-bottom:
-                        1px solid #f3f4f6;
-
+                    border-bottom: 1px solid #f3f4f6;
                     font-size: 10px;
                 }
 
@@ -2422,47 +1545,30 @@ const AdminUsers = () => {
 
                 .table-head {
                     background: #fafafa;
-
                     color: #9ca3af;
-
                     font-size: 9px;
                     font-weight: 700;
                 }
 
                 .user-cell {
                     min-width: 0;
-
                     display: flex;
                     align-items: center;
-
                     gap: 9px;
                 }
 
                 .avatar {
                     width: 37px;
                     height: 37px;
-
                     flex-shrink: 0;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
                     border-radius: 9px;
-
                     background: #f3f4f6;
-
                     color: #374151;
-
                     font-size: 12px;
                     font-weight: 800;
-                }
-
-                .avatar.large {
-                    width: 45px;
-                    height: 45px;
-
-                    font-size: 15px;
                 }
 
                 .user-cell > div:last-child {
@@ -2471,42 +1577,28 @@ const AdminUsers = () => {
 
                 .user-cell strong {
                     display: block;
-
                     overflow: hidden;
-
                     color: #111827;
-
                     font-size: 10px;
-
                     text-overflow: ellipsis;
-
                     white-space: nowrap;
                 }
 
                 .user-cell span {
                     display: block;
-
                     margin-top: 4px;
-
                     overflow: hidden;
-
                     color: #9ca3af;
-
                     font-size: 8px;
-
                     text-overflow: ellipsis;
-
                     white-space: nowrap;
                 }
 
                 .role-badge,
                 .status-badge {
                     display: inline-block;
-
                     padding: 5px 8px;
-
                     border-radius: 999px;
-
                     font-size: 8px;
                     font-weight: 700;
                 }
@@ -2556,37 +1648,23 @@ const AdminUsers = () => {
                     color: #6b7280;
                 }
 
-                .date-cell {
-                    color: #6b7280;
-
-                    font-size: 9px;
-                }
-
                 .actions {
                     display: flex;
                     align-items: center;
-
                     flex-wrap: wrap;
-
                     gap: 5px;
                 }
 
                 .actions button {
                     min-height: 29px;
-
-                    padding: 0 8px;
-
+                    padding: 0 10px;
                     border: 1px solid #e5e7eb;
                     border-radius: 6px;
-
                     background: #ffffff;
                     color: #374151;
-
                     font-family: inherit;
-
-                    font-size: 8px;
+                    font-size: 9px;
                     font-weight: 700;
-
                     cursor: pointer;
                 }
 
@@ -2596,200 +1674,135 @@ const AdminUsers = () => {
 
                 .actions button:disabled {
                     opacity: 0.5;
-
                     cursor: not-allowed;
                 }
 
-                .actions .approve {
-                    border-color: #a7f3d0;
-
-                    background: #ecfdf5;
-                    color: #047857;
-                }
-
-                .actions .reject,
                 .actions .delete {
                     border-color: #fecaca;
-
                     background: #fef2f2;
                     color: #b91c1c;
                 }
 
                 .actions .edit {
                     border-color: #dbeafe;
-
                     background: #eff6ff;
                     color: #1d4ed8;
                 }
 
-                .actions .role {
-                    border-color: #e9d5ff;
-
-                    background: #faf5ff;
-                    color: #7e22ce;
-                }
-
                 .actions .activate {
                     border-color: #a7f3d0;
-
                     background: #ecfdf5;
                     color: #047857;
                 }
 
                 .actions .deactivate {
                     border-color: #fed7aa;
-
                     background: #fff7ed;
                     color: #c2410c;
                 }
 
                 .empty-state {
                     min-height: 300px;
-
                     padding: 40px 20px;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
                     flex-direction: column;
-
                     text-align: center;
-
                     border: 1px dashed #d1d5db;
                     border-radius: 12px;
-
                     background: #ffffff;
                 }
 
                 .empty-icon {
                     width: 58px;
                     height: 58px;
-
                     margin-bottom: 13px;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
                     border-radius: 13px;
-
                     background: #f3f4f6;
-
                     font-size: 25px;
                 }
 
                 .empty-state h2 {
                     margin: 0 0 6px;
-
                     font-size: 17px;
                 }
 
                 .empty-state p {
                     margin: 0;
-
                     color: #9ca3af;
-
                     font-size: 11px;
                 }
 
                 .modal-overlay {
                     position: fixed;
-
                     inset: 0;
-
                     z-index: 1000;
-
                     padding: 25px;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
-                    background:
-                        rgba(
-                            0,
-                            0,
-                            0,
-                            0.45
-                        );
-
+                    background: rgba(0, 0, 0, 0.45);
                     overflow-y: auto;
                 }
 
                 .modal {
-                    width: min(
-                        620px,
-                        100%
-                    );
-
-                    max-height:
-                        calc(100vh - 50px);
-
+                    width: min(620px, 100%);
+                    max-height: calc(100vh - 50px);
                     padding: 24px;
-
                     overflow-y: auto;
-
                     border-radius: 14px;
-
                     background: #ffffff;
-
-                    box-shadow:
-                        0 25px 70px
-                        rgba(0, 0, 0, 0.18);
-                }
-
-                .small-modal {
-                    width: min(
-                        500px,
-                        100%
-                    );
+                    box-shadow: 0 25px 70px rgba(0, 0, 0, 0.18);
                 }
 
                 .modal-header {
                     display: flex;
                     align-items: flex-start;
                     justify-content: space-between;
-
                     margin-bottom: 22px;
                 }
 
                 .modal-header h2 {
                     margin: 0;
-
                     font-size: 21px;
                 }
 
                 .modal-header > button {
                     width: 34px;
                     height: 34px;
-
                     border: none;
                     border-radius: 7px;
-
                     background: #f3f4f6;
-
                     color: #6b7280;
-
                     font-size: 21px;
-
                     cursor: pointer;
                 }
 
                 .modal-header > button:disabled {
                     opacity: 0.5;
-
                     cursor: not-allowed;
+                }
+
+                .modal-error {
+                    margin-bottom: 14px;
+                    padding: 10px 12px;
+                    border: 1px solid #fecaca;
+                    border-radius: 8px;
+                    background: #fef2f2;
+                    color: #991b1b;
+                    font-size: 11px;
+                    line-height: 1.7;
+                    text-align: right;
                 }
 
                 .form-grid {
                     display: grid;
-
-                    grid-template-columns:
-                        1fr 1fr;
-
+                    grid-template-columns: 1fr 1fr;
                     gap: 13px;
-
                     margin-bottom: 13px;
                 }
 
@@ -2797,136 +1810,69 @@ const AdminUsers = () => {
                     display: block;
                 }
 
-                .form-grid label span,
-                .role-select span {
+                .form-grid label span {
                     display: block;
-
                     margin-bottom: 6px;
-
                     color: #374151;
-
                     font-size: 10px;
                     font-weight: 700;
                 }
 
                 .form-grid input,
-                .form-grid select,
-                .role-select select {
+                .form-grid select {
                     width: 100%;
-
                     height: 40px;
-
                     padding: 0 10px;
-
                     border: 1px solid #e5e7eb;
                     border-radius: 7px;
-
                     outline: none;
-
                     background: #ffffff;
-
                     color: #111827;
-
                     font-family: inherit;
-
                     font-size: 11px;
                 }
 
                 .form-grid input:focus,
-                .form-grid select:focus,
-                .role-select select:focus {
+                .form-grid select:focus {
                     border-color: #9ca3af;
                 }
 
-                .modal-info {
-                    padding: 12px 13px;
-
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-
-                    border-radius: 8px;
-
+                .form-grid select:disabled {
                     background: #f9fafb;
-                }
-
-                .modal-info span {
                     color: #9ca3af;
-
-                    font-size: 10px;
-                }
-
-                .modal-info strong {
-                    font-size: 10px;
-                }
-
-                .selected-user {
-                    display: flex;
-                    align-items: center;
-
-                    gap: 10px;
-
-                    margin-bottom: 20px;
-
-                    padding: 12px;
-
-                    border-radius: 9px;
-
-                    background: #f9fafb;
-                }
-
-                .selected-user strong {
-                    display: block;
-
-                    margin-bottom: 4px;
-
-                    font-size: 11px;
-                }
-
-                .selected-user span {
-                    color: #9ca3af;
-
-                    font-size: 9px;
-                }
-
-                .role-select {
-                    display: block;
+                    cursor: not-allowed;
                 }
 
                 .modal-actions {
                     display: flex;
                     justify-content: flex-end;
-
                     gap: 8px;
-
                     margin-top: 22px;
+                }
+
+                .modal-actions.center {
+                    justify-content: center;
                 }
 
                 .modal-actions button {
                     min-height: 39px;
-
+                    min-width: 90px;
                     padding: 0 17px;
-
                     border-radius: 7px;
-
                     font-family: inherit;
-
                     font-size: 10px;
                     font-weight: 700;
-
                     cursor: pointer;
                 }
 
                 .cancel-button {
                     border: 1px solid #e5e7eb;
-
                     background: #ffffff;
                     color: #374151;
                 }
 
                 .save-button {
                     border: none;
-
                     background: #111827;
                     color: #ffffff;
                 }
@@ -2934,79 +1880,50 @@ const AdminUsers = () => {
                 .save-button:disabled,
                 .cancel-button:disabled {
                     opacity: 0.55;
-
                     cursor: not-allowed;
                 }
 
                 .delete-modal {
-                    width: min(
-                        430px,
-                        100%
-                    );
-
+                    width: min(430px, 100%);
                     padding: 28px;
-
                     border-radius: 14px;
-
                     background: #ffffff;
-
                     text-align: center;
                 }
 
                 .delete-icon {
                     width: 58px;
                     height: 58px;
-
                     margin: 0 auto 14px;
-
                     display: flex;
                     align-items: center;
                     justify-content: center;
-
                     border-radius: 14px;
-
                     background: #fef2f2;
-
                     font-size: 25px;
                 }
 
                 .delete-modal h2 {
                     margin: 0 0 9px;
-
-                    font-size: 20px;
+                    font-size: 19px;
                 }
 
                 .delete-modal p {
                     margin: 6px 0;
-
                     color: #6b7280;
-
                     font-size: 11px;
                 }
 
                 .delete-modal > strong {
                     display: block;
-
                     margin: 10px 0;
-
                     color: #111827;
-
                     font-size: 13px;
-                }
-
-                .delete-warning {
-                    margin-top: 13px !important;
-
-                    color: #b91c1c !important;
-
-                    font-size: 10px !important;
                 }
 
                 .danger-confirm {
                     border: none;
-
                     background: #dc2626;
-
                     color: #ffffff;
                 }
 
@@ -3016,15 +1933,17 @@ const AdminUsers = () => {
 
                 .danger-confirm:disabled {
                     opacity: 0.6;
-
                     cursor: not-allowed;
                 }
 
                 @media (max-width: 1150px) {
 
                     .stats {
-                        grid-template-columns:
-                            repeat(2, 1fr);
+                        grid-template-columns: repeat(3, 1fr);
+                    }
+
+                    .role-summary {
+                        grid-template-columns: repeat(2, 1fr);
                     }
 
                     .filters {
@@ -3041,20 +1960,11 @@ const AdminUsers = () => {
 
                     .admin-users-content {
                         width: calc(100% - 28px);
-
                         padding-top: 28px;
-                    }
-
-                    .page-header {
-                        align-items: flex-start;
-
-                        flex-direction: column;
                     }
 
                     .header-actions {
                         width: 100%;
-
-                        flex-wrap: wrap;
                     }
 
                     .dashboard-button,
@@ -3062,23 +1972,20 @@ const AdminUsers = () => {
                         flex: 1;
                     }
 
-                    .role-summary {
-                        grid-template-columns:
-                            1fr;
+                    .stats {
+                        grid-template-columns: 1fr;
                     }
 
                     .form-grid {
-                        grid-template-columns:
-                            1fr;
+                        grid-template-columns: 1fr;
                     }
 
                 }
 
                 @media (max-width: 550px) {
 
-                    .stats {
-                        grid-template-columns:
-                            1fr;
+                    .role-summary {
+                        grid-template-columns: 1fr;
                     }
 
                     .filters select {
@@ -3090,9 +1997,7 @@ const AdminUsers = () => {
                     }
 
                     .modal {
-                        max-height:
-                            calc(100vh - 24px);
-
+                        max-height: calc(100vh - 24px);
                         padding: 18px;
                     }
 
