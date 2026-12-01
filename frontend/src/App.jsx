@@ -1,7 +1,11 @@
-// frontend/src/App.jsx
 
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import {
+    BrowserRouter,
+    Routes,
+    Route,
+    Navigate
+} from 'react-router-dom';
 
 // =========================
 // Auth
@@ -45,8 +49,51 @@ import CoordinatorTasks from './pages/Coordinator/CoordinatorTasks';
 import DesignerDashboard from './pages/Designer/DesignerDashboard';
 import DesignerProjects from './pages/Designer/DesignerProjects';
 import DesignerProjectDetails from './pages/Designer/DesignerProjectDetails';
-import DesignerTasks from './pages/Designer/DesignerTasks';
 
+// ======================================================
+// Temporary Designer Tasks Page
+// ======================================================
+
+function DesignerTasksFallback() {
+    return (
+        <div
+            dir="rtl"
+            style={{
+                minHeight: '100vh',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '24px',
+                fontFamily: 'Arial, sans-serif',
+                background: '#f8fafc',
+                textAlign: 'center'
+            }}
+        >
+            <h2>مهام المصمم</h2>
+
+            <p>
+                صفحة مهام المصمم غير متاحة حالياً.
+            </p>
+
+            <button
+                onClick={() => {
+                    window.location.href = '/designer/dashboard';
+                }}
+                style={{
+                    padding: '12px 24px',
+                    background: '#111827',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: '8px',
+                    cursor: 'pointer'
+                }}
+            >
+                العودة إلى لوحة التحكم
+            </button>
+        </div>
+    );
+}
 
 // ======================================================
 // App
@@ -57,9 +104,7 @@ function App() {
         <BrowserRouter>
             <Routes>
 
-                {/* ==================================================
-                    PUBLIC AUTH ROUTES
-                   ================================================== */}
+                {/* PUBLIC AUTH ROUTES */}
 
                 <Route
                     path="/"
@@ -77,9 +122,7 @@ function App() {
                 />
 
 
-                {/* ==================================================
-                    ADMIN ROUTES
-                   ================================================== */}
+                {/* ADMIN ROUTES */}
 
                 <Route
                     path="/admin/dashboard"
@@ -102,9 +145,7 @@ function App() {
                 />
 
 
-                {/* ==================================================
-                    MANAGER ROUTES
-                   ================================================== */}
+                {/* MANAGER ROUTES */}
 
                 <Route
                     path="/manager/dashboard"
@@ -132,9 +173,7 @@ function App() {
                 />
 
 
-                {/* ==================================================
-                    ACCOUNT MANAGER ROUTES
-                   ================================================== */}
+                {/* ACCOUNT MANAGER ROUTES */}
 
                 <Route
                     path="/account-manager/dashboard"
@@ -152,9 +191,7 @@ function App() {
                 />
 
 
-                {/* ==================================================
-                    COORDINATOR ROUTES
-                   ================================================== */}
+                {/* COORDINATOR ROUTES */}
 
                 <Route
                     path="/coordinator/dashboard"
@@ -182,9 +219,7 @@ function App() {
                 />
 
 
-                {/* ==================================================
-                    DESIGNER ROUTES
-                   ================================================== */}
+                {/* DESIGNER ROUTES */}
 
                 <Route
                     path="/designer/dashboard"
@@ -203,18 +238,16 @@ function App() {
 
                 <Route
                     path="/designer/tasks"
-                    element={<DesignerTasks />}
+                    element={<DesignerTasksFallback />}
                 />
 
                 <Route
                     path="/designer/tasks/:taskId"
-                    element={<DesignerTasks />}
+                    element={<DesignerTasksFallback />}
                 />
 
 
-                {/* ==================================================
-                    404 / UNKNOWN ROUTES
-                   ================================================== */}
+                {/* 404 ROUTE */}
 
                 <Route
                     path="*"
