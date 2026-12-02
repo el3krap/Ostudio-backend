@@ -28,7 +28,10 @@ import {
     assignDesigner,
     removeDesigner,
     assignPresenter,
-    removePresenter
+    removePresenter,
+    createCheckpoint,
+    reviewCheckpoint,
+    markCheckpointsDoneAll
 } from '../../services/managerService';
 
 /* =========================================================
@@ -190,7 +193,7 @@ function getCheckpointState(checkpoint) {
 const CHECKPOINT_STATE_LABELS = {
     approved: 'معتمدة ✓',
     revision: 'تعديل مطلوب',
-    review: 'بانتظار مراجعة المنسق',
+    review: 'بانتظار مراجعتك',
     waiting: 'بانتظار المصمم'
 };
 
@@ -223,6 +226,14 @@ export default function ManagerProjectDetails() {
 
     const [selectedDesigner, setSelectedDesigner] = useState('');
     const [selectedPresenter, setSelectedPresenter] = useState('');
+
+    /* Checkpoints */
+
+    const [showAddCheckpoint, setShowAddCheckpoint] = useState(false);
+    const [newCheckpointTitle, setNewCheckpointTitle] = useState('');
+    const [checkpointBusy, setCheckpointBusy] = useState('');
+    const [revisionDrafts, setRevisionDrafts] = useState({});
+    const [openEditId, setOpenEditId] = useState(null);
 
     const [form, setForm] = useState({
         projectName: '',
@@ -304,7 +315,9 @@ export default function ManagerProjectDetails() {
                     throw new Error('معرف المشروع غير موجود.');
                 }
 
-                const data = await getProject(projectId);
+                const result = await getProject(projectId);
+
+                const data = result?.project || result?.data || result;
 
                 if (!data) {
                     throw new Error('لم يتم العثور على المشروع.');
@@ -393,7 +406,10 @@ export default function ManagerProjectDetails() {
             const updated = await updateProject(projectId, {
                 projectName: form.projectName.trim(),
                 brief: form.brief.trim(),
-                briefName: form.briefName.trim(),
+                // لا نكتب رابط الملف فوق اسم الـ Brief
+                briefName: isUrl(form.briefName)
+                    ? (project?.briefName || '')
+                    : form.briefName.trim(),
                 description: form.description.trim(),
                 startDate: form.startDate || null,
                 deadline: form.deadline || null,
@@ -408,19 +424,21 @@ export default function ManagerProjectDetails() {
                 status: form.status
             });
 
-            if (updated && typeof updated === 'object') {
-                setProject(updated);
-                buildFormFromProject(updated);
+            const updatedProject = updated?.project || updated?.data || updated;
+
+            if (updatedProject && typeof updatedProject === 'object') {
+                setProject(updatedProject);
+                buildFormFromProject(updatedProject);
             }
 
             setIsEditing(false);
-            setSuccess('تم حفظ تعديلات المشروع بنجاح.');
+            setSuccess('تم تحديث بيانات المشروع بنجاح.');
 
             await loadProject(false);
         } catch (err) {
             console.error('Update project error:', err);
 
-            setError(err?.message || 'تعذر حفظ تعديلات المشروع.');
+            setError(err?.message || 'تعذر تحديث بيانات المشروع.');
         } finally {
             setSaving(false);
         }
@@ -438,9 +456,15 @@ export default function ManagerProjectDetails() {
             setError('');
             setSuccess('');
 
-            const updated = await updateProjectStatus(projectId, status);
+            const result = await updateProjectStatus(projectId, status);
 
-            if (updated && typeof updated === 'object') {
+            const updated = result?.project || result?.data || result;
+
+            if (
+                updated &&
+                typeof updated === 'object' &&
+                (updated.status || updated.projectName)
+            ) {
                 setProject(updated);
                 buildFormFromProject(updated);
             }
@@ -458,6 +482,132 @@ export default function ManagerProjectDetails() {
             setError(err?.message || 'تعذر تحديث حالة المشروع.');
         } finally {
             setSaving(false);
+        }
+    };
+
+    /* =====================================================
+       Checkpoints (same permissions as the Coordinator)
+    ===================================================== */
+
+    const refreshProjectFromResponse = async (response) => {
+        const updated =
+            response?.project ||
+            response?.data?.project ||
+            response?.data ||
+            response;
+
+        if (
+            updated &&
+            typeof updated === 'object' &&
+            (updated._id || updated.projectName)
+        ) {
+            setProject(updated);
+            buildFormFromProject(updated);
+        } else {
+            try {
+                await loadProject(false);
+            } catch (err) {
+                console.error('Refresh project error:', err);
+            }
+        }
+    };
+
+    const handleCreateCheckpoint = async (event) => {
+        event.preventDefault();
+
+        const title = newCheckpointTitle.trim();
+
+        if (!title) return;
+
+        try {
+            setCheckpointBusy('create');
+            setError('');
+            setSuccess('');
+
+            const response = await createCheckpoint(projectId, {
+                title,
+                description: ''
+            });
+
+            await refreshProjectFromResponse(response);
+
+            setNewCheckpointTitle('');
+            setShowAddCheckpoint(false);
+            setSuccess('تمت إضافة الـ Checkpoint وإرسال إشعار للمصمم.');
+        } catch (err) {
+            setError(err?.message || 'تعذر إضافة الـ Checkpoint.');
+        } finally {
+            setCheckpointBusy('');
+        }
+    };
+
+    const handleCheckpointReview = async (checkpoint, action) => {
+        const id = getCheckpointId(checkpoint);
+
+        if (!id) {
+            setError('معرف الـ Checkpoint غير موجود.');
+            return;
+        }
+
+        const revisionNote =
+            action === 'request_revision'
+                ? (revisionDrafts[id] || '').trim()
+                : '';
+
+        if (action === 'request_revision' && !revisionNote) {
+            setError('اكتب التعليق (التعديل المطلوب) قبل الإرسال.');
+            return;
+        }
+
+        try {
+            setCheckpointBusy(String(id));
+            setError('');
+            setSuccess('');
+
+            const response = await reviewCheckpoint(
+                projectId,
+                id,
+                action,
+                revisionNote
+            );
+
+            await refreshProjectFromResponse(response);
+
+            if (action === 'request_revision') {
+                setOpenEditId(null);
+                setRevisionDrafts((previous) => ({ ...previous, [id]: '' }));
+            }
+
+            setSuccess(
+                action === 'approve'
+                    ? 'تم اعتماد التصميم.'
+                    : 'تم إرسال التعليق للمصمم.'
+            );
+        } catch (err) {
+            setError(err?.message || 'تعذرت مراجعة الـ Checkpoint.');
+        } finally {
+            setCheckpointBusy('');
+        }
+    };
+
+    const handleStartRender = async () => {
+        try {
+            setCheckpointBusy('start-render');
+            setError('');
+            setSuccess('');
+
+            const response = await markCheckpointsDoneAll(projectId);
+
+            await refreshProjectFromResponse(response);
+
+            setSuccess('تم بدء مرحلة الـ Render، وسيظهر للمصمم أن يبدأ العمل.');
+        } catch (err) {
+            setError(
+                err?.message ||
+                'لا يمكن بدء الـ Render قبل اعتماد جميع الـ Checkpoints.'
+            );
+        } finally {
+            setCheckpointBusy('');
         }
     };
 
@@ -637,7 +787,7 @@ export default function ManagerProjectDetails() {
                     <p>تعذر العثور على بيانات المشروع المطلوب.</p>
 
                     <button type="button" onClick={handleBack}>
-                        العودة للوحة التحكم
+                        العودة للمشاريع
                     </button>
 
                 </main>
@@ -673,6 +823,12 @@ export default function ManagerProjectDetails() {
 
     const renderStarted = Boolean(project.isDoneAll);
 
+    const canStartRender =
+        !renderStarted &&
+        checkpoints.length > 0 &&
+        approvedCount === checkpoints.length &&
+        !checkpointBusy;
+
     const designerAssigned = Boolean(getDesignerId(project));
     const presenterAssigned = Boolean(getPresenterId(project));
 
@@ -690,6 +846,48 @@ export default function ManagerProjectDetails() {
             </option>
         );
     });
+
+    /* =====================================================
+       Add-checkpoint form (shared by empty state and top bar)
+    ===================================================== */
+
+    const addCheckpointForm = (
+        <form className="cp-add-form" onSubmit={handleCreateCheckpoint}>
+
+            <input
+                type="text"
+                value={newCheckpointTitle}
+                onChange={(event) => setNewCheckpointTitle(event.target.value)}
+                placeholder="اكتب اسم الـ Checkpoint المطلوب..."
+                autoFocus
+                dir="auto"
+                disabled={checkpointBusy === 'create'}
+            />
+
+            <button
+                type="submit"
+                className="cp-add-submit"
+                disabled={
+                    checkpointBusy === 'create' || !newCheckpointTitle.trim()
+                }
+            >
+                {checkpointBusy === 'create' ? 'جاري الإضافة...' : 'إضافة'}
+            </button>
+
+            <button
+                type="button"
+                className="cp-add-cancel"
+                onClick={() => {
+                    setShowAddCheckpoint(false);
+                    setNewCheckpointTitle('');
+                }}
+                disabled={checkpointBusy === 'create'}
+            >
+                إلغاء
+            </button>
+
+        </form>
+    );
 
     /* =====================================================
        Render
@@ -710,7 +908,7 @@ export default function ManagerProjectDetails() {
                         className="back-button"
                         onClick={handleBack}
                     >
-                        <span>العودة للوحة التحكم</span>
+                        <span>العودة للمشاريع</span>
                         <span aria-hidden="true">←</span>
                     </button>
                 </div>
@@ -1082,7 +1280,15 @@ export default function ManagerProjectDetails() {
                             </div>
 
                             <div className="status-display">
-                                <span className={`big-status ${currentStatus === 'completed' ? 'completed' : currentStatus === 'pending' ? 'pending' : 'progress'}`}>
+                                <span
+                                    className={`big-status ${
+                                        currentStatus === 'completed'
+                                            ? 'completed'
+                                            : currentStatus === 'pending'
+                                                ? 'pending'
+                                                : 'progress'
+                                    }`}
+                                >
                                     {getStatusLabel(currentStatus)}
                                 </span>
                             </div>
@@ -1194,7 +1400,7 @@ export default function ManagerProjectDetails() {
                 </div>
 
                 {/* =================================================
-                    Checkpoints (full width, read-only)
+                    Checkpoints (full width)
                 ================================================= */}
 
                 <section className="cp-card">
@@ -1204,7 +1410,7 @@ export default function ManagerProjectDetails() {
                         <div>
                             <h2>Checkpoints</h2>
                             <p>
-                                متابعة مراحل العمل وتصاميم المصمم وحالة اعتماد المنسق لها.
+                                أضف مراحل العمل، راجع تصميم المصمم، ثم اعتمده أو اطلب تعديلًا.
                             </p>
                         </div>
 
@@ -1226,133 +1432,235 @@ export default function ManagerProjectDetails() {
                         </div>
                     )}
 
+                    {/* Empty state: empty field with a centered + */}
+
                     {checkpoints.length === 0 ? (
 
                         <div className="cp-empty">
-                            <span>لا توجد Checkpoints مضافة لهذا المشروع.</span>
+
+                            {showAddCheckpoint ? (
+                                addCheckpointForm
+                            ) : (
+                                <>
+                                    <button
+                                        type="button"
+                                        className="cp-plus big"
+                                        onClick={() => setShowAddCheckpoint(true)}
+                                        aria-label="إضافة Checkpoint"
+                                    >
+                                        +
+                                    </button>
+
+                                    <span>لا توجد Checkpoints. اضغط + لإضافة أول مرحلة.</span>
+                                </>
+                            )}
+
                         </div>
 
                     ) : (
 
-                        <div className="cp-list">
+                        <>
+                            {/* + above the boxes to add more checkpoints */}
 
-                            {checkpoints.map((checkpoint, index) => {
+                            {!renderStarted && (
+                                <div className="cp-add-bar">
 
-                                const id = getCheckpointId(checkpoint);
-                                const file = getCheckpointFile(checkpoint);
-                                const state = getCheckpointState(checkpoint);
-                                const approved = state === 'approved';
+                                    {showAddCheckpoint ? (
+                                        addCheckpointForm
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            className="cp-plus"
+                                            onClick={() => setShowAddCheckpoint(true)}
+                                            aria-label="إضافة Checkpoint جديدة"
+                                            title="إضافة Checkpoint جديدة"
+                                        >
+                                            +
+                                        </button>
+                                    )}
 
-                                return (
-                                    <div
-                                        className="cp-row"
-                                        key={id || `cp-${index}`}
-                                    >
+                                </div>
+                            )}
 
-                                        {/* 1) Left: the checkpoint title */}
+                            <div className="cp-list">
 
-                                        <div className={`cp-box cp-title-box state-${state}`}>
+                                {checkpoints.map((checkpoint, index) => {
 
-                                            <span className="cp-index">{index + 1}</span>
+                                    const id = getCheckpointId(checkpoint);
+                                    const file = getCheckpointFile(checkpoint);
+                                    const state = getCheckpointState(checkpoint);
+                                    const approved = state === 'approved';
+                                    const busy = checkpointBusy === String(id);
+                                    const canReview = Boolean(file.url) && !approved && !renderStarted;
+                                    const editOpen = openEditId === id && id !== null;
 
-                                            <strong dir="auto">
-                                                {checkpoint.title || `Checkpoint ${index + 1}`}
-                                            </strong>
+                                    return (
+                                        <div
+                                            className="cp-row"
+                                            key={id || `cp-${index}`}
+                                        >
 
-                                            {(checkpoint.description || checkpoint.note) && (
-                                                <small dir="auto">
-                                                    {checkpoint.description || checkpoint.note}
-                                                </small>
-                                            )}
+                                            {/* 1) Left: the checkpoint that was written */}
 
-                                            <span className={`cp-state ${state}`}>
-                                                {CHECKPOINT_STATE_LABELS[state]}
-                                            </span>
+                                            <div className={`cp-box cp-title-box state-${state}`}>
 
-                                        </div>
+                                                <span className="cp-index">{index + 1}</span>
 
-                                        {/* 2) Middle: the design uploaded by the designer */}
+                                                <strong dir="auto">
+                                                    {checkpoint.title || `Checkpoint ${index + 1}`}
+                                                </strong>
 
-                                        <div className={`cp-box cp-design-box ${approved ? 'approved' : ''}`}>
+                                                {checkpoint.description && (
+                                                    <small dir="auto">{checkpoint.description}</small>
+                                                )}
 
-                                            {approved && (
-                                                <span className="cp-approved-mark" title="تم الاعتماد">✓</span>
-                                            )}
+                                                <span className={`cp-state ${state}`}>
+                                                    {CHECKPOINT_STATE_LABELS[state]}
+                                                </span>
 
-                                            {file.url ? (
-                                                isImageFile(file.url, file.name) ? (
-                                                    <a
-                                                        href={file.url}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        className="cp-image-link"
-                                                    >
-                                                        <img
-                                                            src={file.url}
-                                                            alt={checkpoint.title || 'التصميم'}
-                                                        />
-                                                    </a>
-                                                ) : (
-                                                    <a
-                                                        href={file.url}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        className="cp-file-link"
-                                                    >
-                                                        <span>📎</span>
-                                                        <strong dir="auto">{file.name || 'ملف التصميم'}</strong>
-                                                        <small>فتح الملف ↗</small>
-                                                    </a>
-                                                )
-                                            ) : (
-                                                <div className="cp-design-empty">
-                                                    <span>🖼️</span>
-                                                    <small>سيظهر هنا التصميم بعد أن يرفعه المصمم</small>
-                                                </div>
-                                            )}
-
-                                        </div>
-
-                                        {/* 3) Right: review result + coordinator comment */}
-
-                                        <div className="cp-box cp-actions-box">
-
-                                            <div className={`cp-review-state ${state}`}>
-                                                {CHECKPOINT_STATE_LABELS[state]}
                                             </div>
 
-                                            {checkpoint.revisionNote && !approved ? (
-                                                <div className="cp-comment">
-                                                    <span>تعليق المنسق للمصمم</span>
-                                                    <p dir="auto">{checkpoint.revisionNote}</p>
+                                            {/* 2) Middle: the design uploaded by the designer */}
+
+                                            <div className={`cp-box cp-design-box ${approved ? 'approved' : ''}`}>
+
+                                                {approved && (
+                                                    <span className="cp-approved-mark" title="تم الاعتماد">✓</span>
+                                                )}
+
+                                                {file.url ? (
+                                                    isImageFile(file.url, file.name) ? (
+                                                        <a
+                                                            href={file.url}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="cp-image-link"
+                                                        >
+                                                            <img
+                                                                src={file.url}
+                                                                alt={checkpoint.title || 'التصميم'}
+                                                            />
+                                                        </a>
+                                                    ) : (
+                                                        <a
+                                                            href={file.url}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="cp-file-link"
+                                                        >
+                                                            <span>📎</span>
+                                                            <strong dir="auto">{file.name || 'ملف التصميم'}</strong>
+                                                            <small>فتح الملف ↗</small>
+                                                        </a>
+                                                    )
+                                                ) : (
+                                                    <div className="cp-design-empty">
+                                                        <span>🖼️</span>
+                                                        <small>سيظهر هنا التصميم بعد أن يرفعه المصمم</small>
+                                                    </div>
+                                                )}
+
+                                            </div>
+
+                                            {/* 3) Right: Done / Edit + comment */}
+
+                                            <div className="cp-box cp-actions-box">
+
+                                                <div className="cp-buttons">
+
+                                                    <button
+                                                        type="button"
+                                                        className={`cp-done ${approved ? 'is-done' : ''}`}
+                                                        disabled={!canReview || busy}
+                                                        onClick={() => handleCheckpointReview(checkpoint, 'approve')}
+                                                    >
+                                                        {approved ? 'Done ✓' : 'Done'}
+                                                    </button>
+
+                                                    <button
+                                                        type="button"
+                                                        className="cp-edit"
+                                                        disabled={!canReview || busy}
+                                                        onClick={() => setOpenEditId(editOpen ? null : id)}
+                                                    >
+                                                        Edit
+                                                    </button>
+
                                                 </div>
-                                            ) : (
-                                                <div className="cp-no-comment">
-                                                    {approved
-                                                        ? 'تم اعتماد هذا التصميم.'
-                                                        : 'لا توجد تعليقات.'}
-                                                </div>
-                                            )}
+
+                                                {editOpen && (
+                                                    <div className="cp-edit-box">
+
+                                                        <textarea
+                                                            rows={3}
+                                                            dir="auto"
+                                                            placeholder="اكتب التعديل المطلوب للمصمم..."
+                                                            value={revisionDrafts[id] || ''}
+                                                            onChange={(event) =>
+                                                                setRevisionDrafts((previous) => ({
+                                                                    ...previous,
+                                                                    [id]: event.target.value
+                                                                }))
+                                                            }
+                                                            disabled={busy}
+                                                        />
+
+                                                        <button
+                                                            type="button"
+                                                            className="cp-send"
+                                                            disabled={busy || !(revisionDrafts[id] || '').trim()}
+                                                            onClick={() =>
+                                                                handleCheckpointReview(checkpoint, 'request_revision')
+                                                            }
+                                                        >
+                                                            {busy ? 'جاري الإرسال...' : 'إرسال التعليق'}
+                                                        </button>
+
+                                                    </div>
+                                                )}
+
+                                                {checkpoint.revisionNote && !approved && (
+                                                    <div className="cp-comment">
+                                                        <span>تعليق المنسق للمصمم</span>
+                                                        <p dir="auto">{checkpoint.revisionNote}</p>
+                                                    </div>
+                                                )}
+
+                                            </div>
 
                                         </div>
+                                    );
+                                })}
 
-                                    </div>
-                                );
-                            })}
+                            </div>
 
-                        </div>
-                    )}
+                            {/* Start Render (centered under the checkpoints) */}
 
-                    {checkpoints.length > 0 && (
-                        <div className="cp-start-render">
+                            <div className="cp-start-render">
 
-                            <span className={`render-flag ${renderStarted ? 'started' : ''}`}>
-                                {renderStarted
-                                    ? 'Render Started ✓'
-                                    : 'لم يبدأ الـ Render بعد'}
-                            </span>
+                                <button
+                                    type="button"
+                                    className={`start-render-button ${renderStarted ? 'started' : ''}`}
+                                    disabled={!canStartRender}
+                                    onClick={handleStartRender}
+                                >
+                                    {checkpointBusy === 'start-render'
+                                        ? 'جاري البدء...'
+                                        : renderStarted
+                                            ? 'Render Started ✓'
+                                            : 'Start Render'}
+                                </button>
 
-                        </div>
+                                {!renderStarted && (
+                                    <small>
+                                        {approvedCount === checkpoints.length
+                                            ? 'كل الـ Checkpoints معتمدة. ابدأ الـ Render ليظهر للمصمم.'
+                                            : 'اعتمد كل الـ Checkpoints (Done) لتفعيل Start Render.'}
+                                    </small>
+                                )}
+
+                            </div>
+                        </>
                     )}
 
                 </section>
@@ -1419,7 +1727,7 @@ export default function ManagerProjectDetails() {
                                     <div className="file-empty">
                                         {renderStarted
                                             ? 'تم بدء الـ Render. في انتظار رفع المصمم للملف.'
-                                            : 'لم يبدأ الـ Render بعد.'}
+                                            : 'لم يبدأ الـ Render بعد. اضغط Start Render بعد اعتماد الـ Checkpoints.'}
                                     </div>
                                 )}
 
@@ -2164,11 +2472,15 @@ export default function ManagerProjectDetails() {
 
                 .cp-progress > span { min-width: 32px; color: #475569; font-size: 11px; font-weight: 900; }
 
+                /* Empty field with a centered + */
+
                 .cp-empty {
-                    min-height: 130px;
+                    min-height: 150px;
                     display: flex;
+                    flex-direction: column;
                     align-items: center;
                     justify-content: center;
+                    gap: 12px;
                     padding: 22px;
                     border: 2px dashed #cbd5e1;
                     border-radius: 15px;
@@ -2178,7 +2490,77 @@ export default function ManagerProjectDetails() {
                     text-align: center;
                 }
 
-                /* Rows: [title | design | review] — left to right */
+                .cp-plus {
+                    width: 40px;
+                    height: 40px;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    border: none;
+                    border-radius: 50%;
+                    background: #111827;
+                    color: #ffffff;
+                    font-size: 24px;
+                    line-height: 1;
+                    cursor: pointer;
+                    transition: transform 0.2s ease, background 0.2s ease;
+                }
+
+                .cp-plus.big { width: 56px; height: 56px; font-size: 32px; }
+
+                .cp-plus:hover { background: #334155; transform: scale(1.06); }
+
+                .cp-add-bar {
+                    display: flex;
+                    justify-content: center;
+                    margin-bottom: 16px;
+                }
+
+                .cp-add-form {
+                    width: min(560px, 100%);
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                }
+
+                .cp-add-form input {
+                    flex: 1;
+                    min-width: 0;
+                    min-height: 44px;
+                    padding: 0 13px;
+                    border: 1px solid #cbd5e1;
+                    border-radius: 11px;
+                    background: #ffffff;
+                    color: #1e293b;
+                    font-family: inherit;
+                    font-size: 13px;
+                    outline: none;
+                }
+
+                .cp-add-form input:focus {
+                    border-color: #64748b;
+                    box-shadow: 0 0 0 3px rgba(100, 116, 139, 0.1);
+                }
+
+                .cp-add-submit,
+                .cp-add-cancel {
+                    min-height: 44px;
+                    padding: 0 15px;
+                    border-radius: 11px;
+                    font-family: inherit;
+                    font-size: 12px;
+                    font-weight: 800;
+                    cursor: pointer;
+                    white-space: nowrap;
+                }
+
+                .cp-add-submit { border: none; background: #111827; color: #ffffff; }
+                .cp-add-cancel { border: 1px solid #cbd5e1; background: #ffffff; color: #334155; }
+
+                .cp-add-submit:disabled,
+                .cp-add-cancel:disabled { opacity: 0.55; cursor: not-allowed; }
+
+                /* Rows: [title | design | buttons] — left to right */
 
                 .cp-list { display: flex; flex-direction: column; gap: 14px; }
 
@@ -2319,28 +2701,60 @@ export default function ManagerProjectDetails() {
 
                 .cp-actions-box { display: flex; flex-direction: column; gap: 10px; }
 
-                .cp-review-state {
-                    padding: 10px 12px;
+                .cp-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+                .cp-done,
+                .cp-edit {
+                    min-height: 40px;
                     border-radius: 10px;
-                    text-align: center;
+                    font-family: inherit;
                     font-size: 12px;
                     font-weight: 900;
+                    cursor: pointer;
+                    direction: ltr;
                 }
 
-                .cp-review-state.waiting { background: #e2e8f0; color: #475569; }
-                .cp-review-state.review { background: #dbeafe; color: #1d4ed8; }
-                .cp-review-state.revision { background: #fef3c7; color: #92400e; }
-                .cp-review-state.approved { background: #dcfce7; color: #166534; }
+                .cp-done { border: none; background: #16a34a; color: #ffffff; }
+                .cp-done.is-done { background: #15803d; }
+                .cp-edit { border: 1px solid #cbd5e1; background: #ffffff; color: #334155; }
 
-                .cp-no-comment {
-                    padding: 12px;
-                    border: 1px dashed #cbd5e1;
+                .cp-done:hover:not(:disabled) { background: #15803d; }
+                .cp-edit:hover:not(:disabled) { background: #f1f5f9; }
+
+                .cp-done:disabled,
+                .cp-edit:disabled { opacity: 0.45; cursor: not-allowed; }
+
+                .cp-edit-box { display: flex; flex-direction: column; gap: 7px; }
+
+                .cp-edit-box textarea {
+                    width: 100%;
+                    padding: 9px 10px;
+                    border: 1px solid #cbd5e1;
                     border-radius: 10px;
                     background: #ffffff;
-                    color: #94a3b8;
-                    font-size: 11px;
-                    text-align: center;
+                    color: #1e293b;
+                    font-family: inherit;
+                    font-size: 12px;
+                    line-height: 1.7;
+                    resize: vertical;
+                    outline: none;
                 }
+
+                .cp-edit-box textarea:focus { border-color: #64748b; }
+
+                .cp-send {
+                    min-height: 36px;
+                    border: none;
+                    border-radius: 9px;
+                    background: #111827;
+                    color: #ffffff;
+                    font-family: inherit;
+                    font-size: 11px;
+                    font-weight: 800;
+                    cursor: pointer;
+                }
+
+                .cp-send:disabled { opacity: 0.5; cursor: not-allowed; }
 
                 .cp-comment {
                     padding: 10px 11px;
@@ -2366,25 +2780,41 @@ export default function ManagerProjectDetails() {
                     overflow-wrap: anywhere;
                 }
 
+                /* Start Render */
+
                 .cp-start-render {
                     display: flex;
-                    justify-content: center;
+                    flex-direction: column;
+                    align-items: center;
+                    gap: 8px;
                     margin-top: 22px;
                     padding-top: 20px;
                     border-top: 1px solid #e2e8f0;
                 }
 
-                .render-flag {
-                    padding: 10px 20px;
-                    border-radius: 999px;
-                    background: #f1f5f9;
-                    color: #64748b;
-                    font-size: 12px;
+                .start-render-button {
+                    min-width: 200px;
+                    min-height: 48px;
+                    padding: 0 28px;
+                    border: none;
+                    border-radius: 12px;
+                    background: #111827;
+                    color: #ffffff;
+                    font-family: inherit;
+                    font-size: 14px;
                     font-weight: 900;
+                    letter-spacing: 0.3px;
+                    cursor: pointer;
                     direction: ltr;
+                    transition: all 0.2s ease;
                 }
 
-                .render-flag.started { background: #dcfce7; color: #166534; }
+                .start-render-button:hover:not(:disabled) { background: #000000; transform: translateY(-1px); }
+                .start-render-button.started { background: #16a34a; }
+                .start-render-button:disabled { opacity: 0.5; cursor: not-allowed; }
+                .start-render-button.started:disabled { opacity: 1; cursor: default; }
+
+                .cp-start-render small { color: #94a3b8; font-size: 11px; text-align: center; }
 
                 /* =============================================
                    Files
@@ -2646,6 +3076,9 @@ export default function ManagerProjectDetails() {
 
                     .cancel-button,
                     .save-button { width: 100%; }
+
+                    .cp-add-form { flex-wrap: wrap; }
+                    .cp-add-form input { flex-basis: 100%; }
                 }
 
                 @media (max-width: 450px) {
@@ -2656,6 +3089,7 @@ export default function ManagerProjectDetails() {
 
                     .header-actions { flex-direction: column; align-items: stretch; }
                     .delete-button { width: 100%; }
+                    .start-render-button { width: 100%; }
                 }
 
             `}</style>
