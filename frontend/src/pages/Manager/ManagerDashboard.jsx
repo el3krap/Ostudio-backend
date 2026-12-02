@@ -12,7 +12,6 @@ import {
 } from 'react-router-dom';
 
 import Navbar from '../../components/shared/Navbar';
-import NotificationBell from '../../components/shared/NotificationBell';
 import Loading from '../../components/shared/Loading';
 
 import {
@@ -672,10 +671,6 @@ managerNotes:
                 onLogout={handleLogout}
                 title="OSTUDIO"
             />
-
-            <div className="dashboard-navbar-notification">
-                <NotificationBell user={user} />
-            </div>
 
             <main className="dashboard-container">
 
@@ -1524,21 +1519,6 @@ managerNotes:
                     direction: ltr;
                 }
 
-                /* Notification bell positioned in the top Navbar beside OSTUDIO */
-                .dashboard-navbar-notification {
-                    position: fixed;
-                    top: 12px;
-                    right: 168px;
-                    z-index: 1002;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                }
-
-                .dashboard-navbar-notification > * {
-                    margin: 0;
-                }
-
                 .refresh-button,
                 .create-button {
                     border-radius: 10px;
@@ -2298,10 +2278,6 @@ managerNotes:
                         flex-wrap: wrap;
                     }
 
-                    .dashboard-navbar-notification {
-                        right: 118px;
-                    }
-
                     .quick-actions {
                         grid-template-columns: 1fr;
                     }
@@ -2319,11 +2295,6 @@ managerNotes:
                 @media (
                     max-width: 600px
                 ) {
-                    .dashboard-navbar-notification {
-                        right: 108px;
-                        top: 14px;
-                    }
-
                     .page-header h1 {
                         font-size: 27px;
                     }

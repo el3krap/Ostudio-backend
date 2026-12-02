@@ -799,22 +799,22 @@ const AdminUsers = () => {
                 <section className="role-summary">
 
                     <div>
-                        <span>Managers</span>
+                        <span>عدد الـ Managers</span>
                         <strong>{managers}</strong>
                     </div>
 
                     <div>
-                        <span>Account Managers</span>
+                        <span>عدد الـ Account Managers</span>
                         <strong>{accountManagers}</strong>
                     </div>
 
                     <div>
-                        <span>Coordinators</span>
+                        <span>عدد الـ Coordinators</span>
                         <strong>{coordinators}</strong>
                     </div>
 
                     <div>
-                        <span>Designers</span>
+                        <span>عدد الـ Designers</span>
                         <strong>{designers}</strong>
                     </div>
 

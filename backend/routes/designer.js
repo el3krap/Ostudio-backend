@@ -2,6 +2,7 @@
 
 const express = require('express');
 const mongoose = require('mongoose');
+const cloudinary = require('cloudinary').v2;
 
 const router = express.Router();
 
@@ -16,7 +17,35 @@ const {
 
 
 // ======================================================
+// Cloudinary
+// ======================================================
+//
+// المتغيرات المطلوبة (نفس المستخدمة في manager.js):
+//   CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
+// ======================================================
+
+cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+    secure: true,
+});
+
+
+// ======================================================
 // Middleware
+// ======================================================
+//
+// authenticateUser:
+//   - يتحقق من Firebase token
+//   - يتأكد أن الحساب active/approved
+//   - يحدد الـ role من Firestore/Mongo (وليس من العميل)
+//
+// requireDesigner:
+//   - يسمح للمصممين فقط
+//
+// لذلك لا حاجة لفحص إضافي للدور أو الحالة في أي route هنا
+// (بما فيها route رفع الملفات).
 // ======================================================
 
 router.use(
@@ -178,6 +207,88 @@ async function isTaskProjectAssignedToDesigner(task, designerId) {
 
     return Boolean(project);
 }
+
+
+// ======================================================
+// UPLOAD SIGNATURE (Cloudinary direct upload)
+// ======================================================
+//
+// POST /api/designer/upload/signature
+//
+// يعطي المصمم توقيعًا (signature) لرفع أي ملف مباشرة إلى Cloudinary.
+// الملف نفسه لا يمر على الـ backend (لا يوجد حد 4.5 MB الخاص بـ Vercel).
+//
+// ======================================================
+
+router.post(
+    '/upload/signature',
+    (req, res) => {
+        try {
+
+            const missing = [
+                'CLOUDINARY_CLOUD_NAME',
+                'CLOUDINARY_API_KEY',
+                'CLOUDINARY_API_SECRET',
+            ].filter(
+                (key) => !process.env[key]
+            );
+
+            if (missing.length) {
+                console.error(
+                    'Cloudinary configuration is incomplete:',
+                    missing.join(', ')
+                );
+
+                return res.status(503).json({
+                    success: false,
+                    message:
+                        'خدمة رفع الملفات غير مهيأة على الخادم.',
+                });
+            }
+
+            const timestamp =
+                Math.round(Date.now() / 1000);
+
+            const folder =
+                'ostudio/designer';
+
+            // Only these parameters are signed;
+            // the browser must send exactly them.
+            const signature =
+                cloudinary.utils.api_sign_request(
+                    {
+                        timestamp,
+                        folder,
+                    },
+                    process.env.CLOUDINARY_API_SECRET
+                );
+
+            return res.status(200).json({
+                success: true,
+                cloudName:
+                    process.env.CLOUDINARY_CLOUD_NAME,
+                apiKey:
+                    process.env.CLOUDINARY_API_KEY,
+                timestamp,
+                folder,
+                signature,
+            });
+
+        } catch (error) {
+
+            console.error(
+                '❌ Designer upload signature error:',
+                error
+            );
+
+            return res.status(500).json({
+                success: false,
+                message:
+                    'تعذر تجهيز رفع الملف.',
+            });
+        }
+    }
+);
 
 
 // ======================================================
@@ -983,7 +1094,7 @@ router.put(
             // --------------------------------------------------
 
             // Checkpoints are updated only through the dedicated
-            // file-upload endpoint below. Never accept a full
+            // file-upload endpoint above. Never accept a full
             // checkpoint array from a Designer: that could let
             // the Designer approve, remove, or rewrite checkpoints.
 
@@ -1396,19 +1507,6 @@ router.put(
                 );
 
 
-            if (
-                updateData.title !==
-                    undefined &&
-                !updateData.title.trim()
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Task title cannot be empty.',
-                });
-            }
-
-
             Object.assign(
                 task,
                 updateData
@@ -1535,6 +1633,19 @@ router.put(
                     success: false,
                     message:
                         'Invalid task status.',
+                });
+            }
+
+
+            if (
+                !isValidObjectId(
+                    taskId
+                )
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message:
+                        'Invalid task ID.',
                 });
             }
 

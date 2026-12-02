@@ -4,6 +4,43 @@ const mongoose = require('mongoose');
 
 
 // ======================================================
+// Notification Types
+// ======================================================
+//
+// Every type the backend passes to Notification.create()
+// MUST be listed here. Mongoose rejects any other value,
+// and the notification would silently never be created.
+// ======================================================
+
+const NOTIFICATION_TYPES = [
+    'general',
+
+    // Projects
+    'project-created',
+    'project-assigned',
+    'presentation-assigned',
+    'project-updated',
+    'project-completed',
+    'presentation-approved',
+
+    // Tasks
+    'task-assigned',
+    'task-updated',
+
+    // Checkpoint review workflow
+    'checkpoint-created',
+    'checkpoint-submitted',
+    'checkpoint-approved',
+    'revision-requested',
+    'checkpoints-completed',
+    'render-unlocked',
+
+    // Accounts
+    'account-approved',
+];
+
+
+// ======================================================
 // Notification Schema
 // ======================================================
 
@@ -40,18 +77,7 @@ const notificationSchema = new mongoose.Schema(
 
         type: {
             type: String,
-            enum: [
-                'general',
-                'project-created',
-                'project-assigned',
-                'presentation-assigned',
-                'task-assigned',
-                'task-updated',
-                'project-updated',
-                'project-completed',
-                'presentation-approved',
-                'account-approved',
-            ],
+            enum: NOTIFICATION_TYPES,
             default: 'general',
             index: true,
         },
@@ -228,3 +254,5 @@ module.exports = mongoose.model(
     'Notification',
     notificationSchema
 );
+
+module.exports.NOTIFICATION_TYPES = NOTIFICATION_TYPES;
