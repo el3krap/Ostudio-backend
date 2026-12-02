@@ -948,7 +948,7 @@ export default function CoordinatorProjectDetails() {
                                 >
                                     {currentStatus === 'completed'
                                         ? '✓ مكتمل'
-                                        : '↻ قيد التنفيذ'}
+                                        : 'قيد التنفيذ'}
                                 </span>
                             </div>
 
@@ -961,7 +961,7 @@ export default function CoordinatorProjectDetails() {
                                         onClick={() => handleStatusChange('completed')}
                                         disabled={statusLoading}
                                     >
-                                        {statusLoading ? 'جاري التحديث...' : '✓ تحديد كمكتمل'}
+                                        {statusLoading ? 'جاري التحديث...' : 'Finished'}
                                     </button>
                                 )}
 

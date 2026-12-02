@@ -86,7 +86,7 @@ function getStatusLabel(status) {
     if (normalized === 'completed') return '✓ مكتمل';
     if (normalized === 'pending') return '⏳ معلق';
 
-    return '↻ قيد التنفيذ';
+    return 'قيد التنفيذ';
 }
 
 function isUrl(value) {
@@ -980,9 +980,6 @@ export default function ManagerProjectDetails() {
                             <div>
                                 <h2>بيانات المشروع</h2>
 
-                                <p>
-                                    تفاصيل المشروع الأساسية وملاحظات فريق الإدارة والتنسيق.
-                                </p>
                             </div>
 
                             {!isEditing && (
@@ -1302,7 +1299,7 @@ export default function ManagerProjectDetails() {
                                         onClick={() => handleStatusChange('completed')}
                                         disabled={saving}
                                     >
-                                        {saving ? 'جاري التحديث...' : '✓ تحديد كمكتمل'}
+                                        {saving ? 'جاري التحديث...' : 'Finished'}
                                     </button>
                                 )}
 
