@@ -10,6 +10,8 @@ const Project = require('../models/Project');
 const Task = require('../models/Task');
 const Notification = require('../models/Notification');
 
+const { notifyUsers, getOwners } = require('../utils/notify');
+
 const {
     authenticateUser,
     requireDesigner,
@@ -727,23 +729,16 @@ router.put(
                 String(item.id || '') === String(checkpointId)
             );
 
-            // Notify the Coordinator when a Designer submits/re-submits a file.
-            const coordinatorId =
-                updatedProject.assignedCoordinator?._id ||
-                updatedProject.assignedCoordinator;
-
-            if (coordinatorId) {
-                await createNotification({
-                    recipient: coordinatorId,
-                    sender: req.user.mongoId,
-                    type: 'checkpoint-file-submitted',
-                    title: 'تم رفع ملف مرحلة',
-                    message:
-                        `تم رفع أو تحديث ملف المرحلة "${updatedCheckpoint?.title || ''}" في مشروع "${updatedProject.projectName}".`,
-                    project: updatedProject._id,
-                    link: `/coordinator/projects/${updatedProject._id}`,
-                });
-            }
+            // Notify the project owners (creator + assigned coordinator)
+            // when a Designer submits/re-submits a checkpoint file.
+            await notifyUsers({
+                recipients: getOwners(updatedProject), // منشئ المشروع + المنسق المسؤول
+                sender: req.user.mongoId,
+                type: 'checkpoint-file-submitted',
+                title: 'تم رفع تصميم Checkpoint',
+                message: `${req.user.name || 'المصمم'} رفع تصميم المرحلة "${updatedCheckpoint?.title || ''}" في مشروع "${updatedProject.projectName}".`,
+                project: updatedProject._id,
+            });
 
             return res.status(200).json({
                 success: true,
@@ -858,6 +853,8 @@ router.put(
                 });
             }
 
+            const previousRenderLink = project.renderFileLink || '';
+
             if (req.body.renderFileLink !== undefined) {
                 project.renderFileLink = String(req.body.renderFileLink).trim();
             }
@@ -873,6 +870,20 @@ router.put(
                 req.params.projectId,
                 req.user.mongoId
             );
+
+            if (
+                updatedProject.renderFileLink &&
+                updatedProject.renderFileLink !== previousRenderLink
+            ) {
+                await notifyUsers({
+                    recipients: getOwners(updatedProject),
+                    sender: req.user.mongoId,
+                    type: 'render-uploaded',
+                    title: 'تم رفع ملف الـ Render',
+                    message: `${req.user.name || 'المصمم'} رفع ملف الـ Render لمشروع "${updatedProject.projectName}".`,
+                    project: updatedProject._id,
+                });
+            }
 
             return res.status(200).json({
                 success: true,
@@ -978,6 +989,8 @@ router.put(
                 });
             }
 
+            const previousPresentationLink = project.presentationFileLink || '';
+
             if (req.body.presentationFileLink !== undefined) {
                 project.presentationFileLink =
                     String(req.body.presentationFileLink).trim();
@@ -1000,6 +1013,20 @@ router.put(
                 req.params.projectId,
                 req.user.mongoId
             );
+
+            if (
+                updatedProject.presentationFileLink &&
+                updatedProject.presentationFileLink !== previousPresentationLink
+            ) {
+                await notifyUsers({
+                    recipients: getOwners(updatedProject),
+                    sender: req.user.mongoId,
+                    type: 'presentation-uploaded',
+                    title: 'تم رفع الـ Presentation',
+                    message: `${req.user.name || 'المصمم'} رفع الـ Presentation الخاصة بمشروع "${updatedProject.projectName}".`,
+                    project: updatedProject._id,
+                });
+            }
 
             return res.status(200).json({
                 success: true,
@@ -1195,36 +1222,18 @@ router.put(
 
 
             // --------------------------------------------------
-            // Notify Project Creator
+            // Notify Project Owners
+            // (the link is built per recipient role)
             // --------------------------------------------------
 
-            if (
-                project.createdBy &&
-                project.createdBy._id
-            ) {
-                await createNotification({
-                    recipient:
-                        project.createdBy._id,
-
-                    sender:
-                        req.user.mongoId,
-
-                    type:
-                        'project-updated',
-
-                    title:
-                        'تم تحديث المشروع',
-
-                    message:
-                        `تم تحديث بيانات العمل في مشروع "${project.projectName}".`,
-
-                    project:
-                        project._id,
-
-                    link:
-                        `/manager/projects/${project._id}`,
-                });
-            }
+            await notifyUsers({
+                recipients: getOwners(project),
+                sender: req.user.mongoId,
+                type: 'project-updated',
+                title: 'تم تحديث المشروع',
+                message: `تم تحديث بيانات العمل في مشروع "${project.projectName}".`,
+                project: project._id,
+            });
 
 
             return res.status(200).json({

@@ -1,3 +1,4 @@
+// backend/models/Project.js
 
 const mongoose = require('mongoose');
 
@@ -391,6 +392,19 @@ const projectSchema = new mongoose.Schema(
             enum: ['in-progress', 'completed'],
             default: 'in-progress',
             index: true,
+        },
+
+        // Project completion tracking
+        // When the project was marked as completed, and by whom.
+        completedAt: {
+            type: Date,
+            default: null,
+        },
+
+        completedBy: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'User',
+            default: null,
         },
     },
     {

@@ -164,10 +164,9 @@ function getCheckpointFile(checkpoint) {
 
 function isCheckpointCompleted(checkpoint) {
     return Boolean(
+        checkpoint?.reviewStatus === 'approved' ||
         checkpoint?.status === 'approved' ||
-        checkpoint?.isCompleted ||
-        checkpoint?.completed ||
-        checkpoint?.completion
+        checkpoint?.isCompleted
     );
 }
 
@@ -175,7 +174,10 @@ function isCheckpointCompleted(checkpoint) {
 function getCheckpointState(checkpoint) {
     if (isCheckpointCompleted(checkpoint)) return 'approved';
 
-    if (checkpoint?.status === 'revision_requested') return 'revision';
+    if (
+        checkpoint?.reviewStatus === 'revision_requested' ||
+        checkpoint?.status === 'revision_requested'
+    ) return 'revision';
 
     if (getCheckpointFile(checkpoint).url) return 'review';
 
@@ -407,7 +409,7 @@ export default function DesignerProjectDetails() {
                 checkpointsResponse
             ] = await Promise.all([
                 getMyProject(projectId),
-                getProjectCheckpoints(projectId)
+                getProjectCheckpoints(projectId).catch(() => [])
             ]);
 
             const projectData = projectResponse;
@@ -1260,15 +1262,6 @@ export default function DesignerProjectDetails() {
                                                         <p dir="auto">{checkpoint.note}</p>
                                                     )}
 
-                                                    {/* Coordinator comment */}
-
-                                                    {checkpoint?.revisionNote && !approved && (
-                                                        <div className="cp-comment">
-                                                            <span>تعليق المنسق: التعديل المطلوب</span>
-                                                            <p dir="auto">{checkpoint.revisionNote}</p>
-                                                        </div>
-                                                    )}
-
                                                 </div>
 
                                                 {/* Design */}
@@ -1317,11 +1310,18 @@ export default function DesignerProjectDetails() {
 
                                                 </div>
 
-                                                {/* Upload */}
+                                                {/* Comment + Upload */}
 
-                                                {canEditProject && (
-                                                    <div className="cp-actions">
+                                                <div className="cp-actions">
 
+                                                    {checkpoint?.revisionNote && !approved && (
+                                                        <div className="cp-comment">
+                                                            <span>تعليق المنسق: التعديل المطلوب</span>
+                                                            <p dir="auto">{checkpoint.revisionNote}</p>
+                                                        </div>
+                                                    )}
+
+                                                    {canEditProject && (
                                                         <button
                                                             type="button"
                                                             className="edit-checkpoint"
@@ -1335,13 +1335,11 @@ export default function DesignerProjectDetails() {
                                                                         : ''
                                                             }
                                                         >
-                                                            {file.url
-                                                                ? 'رفع نسخة جديدة'
-                                                                : 'رفع التصميم'}
+                                                            {file.url ? 'رفع نسخة جديدة' : 'رفع التصميم'}
                                                         </button>
+                                                    )}
 
-                                                    </div>
-                                                )}
+                                                </div>
 
                                             </div>
                                         );
@@ -1607,6 +1605,16 @@ export default function DesignerProjectDetails() {
                                 </div>
 
                             </form>
+
+                            <div className="current-file-block">
+                                <h4>ملف الـ Render (للتحميل)</h4>
+
+                                <FilePreview
+                                    url={project?.renderFileLink}
+                                    name={project?.renderFileName}
+                                    emptyText="لم يرفع المصمم ملف Render بعد."
+                                />
+                            </div>
 
                             <div className="current-file-block">
                                 <h4>الملف الحالي</h4>
@@ -2132,7 +2140,7 @@ const pageStyles = `
 
     .cp-item {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) auto;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(210px, 0.9fr);
         gap: 14px;
         align-items: stretch;
         padding: 15px;
@@ -2261,7 +2269,12 @@ const pageStyles = `
     .cp-design-empty span { font-size: 26px; opacity: 0.7; }
     .cp-design-empty small { font-size: 11px; line-height: 1.6; }
 
-    .cp-actions { display: flex; align-items: center; }
+    .cp-actions {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 10px;
+    }
 
     .edit-checkpoint {
         border: 0;

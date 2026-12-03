@@ -9,6 +9,7 @@ const User = require('../models/User');
 const Project = require('../models/Project');
 const Task = require('../models/Task');
 const Notification = require('../models/Notification');
+const { notifyUsers, getManagerIds } = require('../utils/notify');
 
 const {
     authenticateUser,
@@ -342,11 +343,24 @@ router.post('/projects', async (req, res) => {
             checkpoints: [], isDoneAll: false, isPresentationApproved: false, status: 'in-progress'
         });
         try {
-            await Notification.create({
-                recipient: coordinator._id, sender: req.user.mongoId, type: 'project-created',
+            const managerIds = await getManagerIds();
+
+            await notifyUsers({
+                recipients: managerIds,
+                sender: req.user.mongoId,
+                type: 'project-created',
+                title: 'مشروع جديد',
+                message: `${req.user.name || 'Coordinator'} أنشأ مشروع جديد: ${project.projectName}`,
+                project: project._id,
+            });
+
+            await notifyUsers({
+                recipients: [coordinator._id], // بيتستبعد تلقائيًا لو هو نفسه الفاعل
+                sender: req.user.mongoId,
+                type: 'project-created',
                 title: 'مشروع جديد تم إسناده إليك',
-                message: `${req.user.name || 'Coordinator'} أنشأ مشروعًا وأسنده إليك: ${project.projectName}`,
-                project: project._id, link: `/coordinator/projects/${project._id}`, isRead: false
+                message: `${req.user.name || 'Coordinator'} أسند إليك مشروع: ${project.projectName}`,
+                project: project._id,
             });
         } catch (notificationError) {
             console.error('Coordinator project notification error:', notificationError.message);
@@ -701,30 +715,21 @@ router.put(
                 status === 'completed' &&
                 previousStatus !== 'completed'
             ) {
-                if (project.createdBy) {
-                    await createNotification({
-                        recipient:
-                            project.createdBy,
+                const managerIds = await getManagerIds();
 
-                        sender:
-                            req.user.mongoId,
-
-                        type:
-                            'project-completed',
-
-                        title:
-                            'تم إكمال المشروع',
-
-                        message:
-                            `تم تحديث حالة المشروع "${project.projectName}" إلى مكتمل.`,
-
-                        project:
-                            project._id,
-
-                        link:
-                            `/coordinator/projects/${project._id}`,
-                    });
-                }
+                await notifyUsers({
+                    recipients: [
+                        project.createdBy,
+                        project.assignedDesigner,
+                        project.assignedPresenter,
+                        ...managerIds,
+                    ],
+                    sender: req.user.mongoId,
+                    type: 'project-completed',
+                    title: 'تم الانتهاء من المشروع',
+                    message: `${req.user.name || 'المنسق'} أنهى مشروع "${project.projectName}".`,
+                    project: project._id,
+                });
             }
 
 

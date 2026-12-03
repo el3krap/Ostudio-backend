@@ -30,10 +30,17 @@ const NOTIFICATION_TYPES = [
     // Checkpoint review workflow
     'checkpoint-created',
     'checkpoint-submitted',
+    'checkpoint-file-submitted',
     'checkpoint-approved',
+    'checkpoint-revision-requested',
     'revision-requested',
     'checkpoints-completed',
+
+    // Render / Presentation uploads
     'render-unlocked',
+    'rendering-unlocked',
+    'render-uploaded',
+    'presentation-uploaded',
 
     // Accounts
     'account-approved',

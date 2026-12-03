@@ -1,3 +1,4 @@
+// backend/server.js
 
 require('dotenv').config();
 
@@ -242,6 +243,7 @@ const accountManagerRoutes = require('./routes/accountManager');
 const coordinatorRoutes = require('./routes/coordinator');
 const designerRoutes = require('./routes/designer');
 const notificationRoutes = require('./routes/notifications');
+const workflowRoutes = require('./routes/workflow');
 
 // ======================================================
 // Mount Routes
@@ -257,9 +259,12 @@ app.use('/api/account-manager', accountManagerRoutes);
 
 app.use('/api/coordinator', coordinatorRoutes);
 
+// Designer routes (includes POST /api/designer/upload/signature)
 app.use('/api/designer', designerRoutes);
 
 app.use('/api/notifications', notificationRoutes);
+
+app.use('/api/workflow', workflowRoutes);
 
 // ======================================================
 // 404 Handler

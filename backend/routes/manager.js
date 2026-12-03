@@ -21,6 +21,8 @@ const Project = require('../models/Project');
 const Task = require('../models/Task');
 const Notification = require('../models/Notification');
 
+const { notifyUsers, getManagerIds } = require('../utils/notify');
+
 const {
     authenticateUser,
     requireManager,
@@ -99,60 +101,6 @@ function buildProjectData(body = {}) {
     if (body.deadline !== undefined) {
         data.deadline =
             normalizeDate(body.deadline);
-    }
-
-
-    if (Array.isArray(body.checkpoints)) {
-        data.checkpoints =
-            body.checkpoints.map(
-                (checkpoint) => ({
-                    id:
-                        checkpoint.id ||
-                        null,
-
-                    title:
-                        checkpoint.title ||
-                        '',
-
-                    isCompleted:
-                        Boolean(
-                            checkpoint.isCompleted
-                        ),
-
-                    imageLink:
-                        checkpoint.imageLink ||
-                        '',
-
-                    fileUrl:
-                        checkpoint.fileUrl ||
-                        '',
-
-                    fileName:
-                        checkpoint.fileName ||
-                        '',
-
-                    note:
-                        checkpoint.note ||
-                        '',
-                })
-            );
-    }
-
-
-    if (body.isDoneAll !== undefined) {
-        data.isDoneAll =
-            Boolean(body.isDoneAll);
-    }
-
-
-    if (
-        body.isPresentationApproved !==
-        undefined
-    ) {
-        data.isPresentationApproved =
-            Boolean(
-                body.isPresentationApproved
-            );
     }
 
 
@@ -279,73 +227,6 @@ async function notifyUser({
         );
 
         return null;
-    }
-}
-
-
-async function notifyCoordinators({
-    project,
-    sender,
-    title,
-    message,
-}) {
-    try {
-        const coordinators =
-            await User.find({
-                role: 'coordinator',
-
-                status: {
-                    $in: [
-                        'active',
-                        'approved',
-                    ],
-                },
-            }).select('_id');
-
-
-        if (
-            !coordinators.length
-        ) {
-            return;
-        }
-
-
-        const notifications =
-            coordinators.map(
-                (coordinator) => ({
-                    recipient:
-                        coordinator._id,
-
-                    sender,
-
-                    type:
-                        'project-created',
-
-                    title,
-
-                    message,
-
-                    project:
-                        project._id,
-
-                    link:
-                        `/coordinator/projects/${project._id}`,
-
-                    isRead:
-                        false,
-                })
-            );
-
-
-        await Notification.insertMany(
-            notifications
-        );
-
-    } catch (error) {
-        console.error(
-            '⚠️ Coordinator notification error:',
-            error.message
-        );
     }
 }
 
@@ -872,30 +753,29 @@ router.post(
 
 
             // --------------------------------------------------
-            // Notify Coordinators
+            // Notify Managers / Admins + assigned Coordinator
             // --------------------------------------------------
 
-            await notifyCoordinators({
-                project,
+            const managerIds = await getManagerIds();
 
-                sender:
-                    req.user.mongoId,
-
-                title:
-                    'مشروع جديد',
-
-                message:
-                    `${req.user.name || 'Manager'} أنشأ مشروعًا جديدًا: "${project.projectName}".`,
+            // المدير/الأدمن (الفاعل بيتستبعد تلقائيًا)
+            await notifyUsers({
+                recipients: managerIds,
+                sender: req.user.mongoId,
+                type: 'project-created',
+                title: 'مشروع جديد',
+                message: `${req.user.name || 'Manager'} أنشأ مشروع جديد: ${project.projectName}`,
+                project: project._id,
             });
 
-            await notifyUser({
-                recipient: coordinator._id,
+            // المنسق المسؤول فقط
+            await notifyUsers({
+                recipients: [coordinator._id],
                 sender: req.user.mongoId,
                 type: 'project-assigned',
-                title: 'تم إسناد متابعة مشروع إليك',
-                message: `أنت الـ Coordinator المسؤول عن المشروع "${project.projectName}".`,
+                title: 'تم إسناد مشروع إليك',
+                message: `${req.user.name || 'Manager'} أسند إليك متابعة مشروع "${project.projectName}".`,
                 project: project._id,
-                link: `/coordinator/projects/${project._id}`,
             });
 
 
@@ -1076,6 +956,10 @@ router.put(
             }
 
 
+            const prevDesigner = String(project.assignedDesigner || '');
+            const prevPresenter = String(project.assignedPresenter || '');
+
+
             Object.assign(
                 project,
                 updateData
@@ -1179,6 +1063,52 @@ router.put(
 
 
             await project.save();
+
+
+            // --------------------------------------------------
+            // Notifications
+            // --------------------------------------------------
+
+            const justAssigned = [];
+
+            if (project.assignedDesigner && String(project.assignedDesigner) !== prevDesigner) {
+                justAssigned.push(String(project.assignedDesigner));
+
+                await notifyUsers({
+                    recipients: [project.assignedDesigner],
+                    sender: req.user.mongoId,
+                    type: 'project-assigned',
+                    title: 'تم تكليفك بمشروع',
+                    message: `${req.user.name} كلّفك بالعمل على مشروع "${project.projectName}".`,
+                    project: project._id,
+                });
+            }
+
+            if (project.assignedPresenter && String(project.assignedPresenter) !== prevPresenter) {
+                justAssigned.push(String(project.assignedPresenter));
+
+                await notifyUsers({
+                    recipients: [project.assignedPresenter],
+                    sender: req.user.mongoId,
+                    type: 'presentation-assigned',
+                    title: 'تم تكليفك بعمل Presentation',
+                    message: `${req.user.name} كلّفك بعمل الـ Presentation لمشروع "${project.projectName}".`,
+                    project: project._id,
+                });
+            }
+
+            await notifyUsers({
+                recipients: [
+                    project.assignedDesigner,
+                    project.assignedPresenter,
+                    project.assignedCoordinator,
+                ].filter((id) => id && !justAssigned.includes(String(id))),
+                sender: req.user.mongoId,
+                type: 'project-updated',
+                title: 'تم تحديث مشروع',
+                message: `${req.user.name} حدّث المشروع "${project.projectName}".`,
+                project: project._id,
+            });
 
 
             const updatedProject =
@@ -1339,6 +1269,14 @@ router.put(
             }
 
 
+            if (status === 'completed') {
+                return res.status(400).json({
+                    success: false,
+                    message: 'استخدم زر Finished لإنهاء المشروع بعد اعتماد كل الـ Checkpoints.',
+                });
+            }
+
+
             const project =
                 await Project.findById(
                     projectId
@@ -1362,92 +1300,7 @@ router.put(
                 status;
 
 
-            if (
-                status === 'completed'
-            ) {
-                project.isDoneAll =
-                    true;
-            }
-
-
             await project.save();
-
-
-            // --------------------------------------------------
-            // Notify assigned users
-            // --------------------------------------------------
-
-            const recipients = [];
-
-
-            if (
-                project.assignedDesigner
-            ) {
-                recipients.push({
-                    id:
-                        project.assignedDesigner,
-
-                    title:
-                        'تم تحديث حالة المشروع',
-
-                    type:
-                        status === 'completed'
-                            ? 'project-completed'
-                            : 'project-updated',
-                });
-            }
-
-
-            if (
-                project.assignedPresenter &&
-                String(
-                    project.assignedPresenter
-                ) !==
-                    String(
-                        project.assignedDesigner
-                    )
-            ) {
-                recipients.push({
-                    id:
-                        project.assignedPresenter,
-
-                    title:
-                        'تم تحديث حالة المشروع',
-
-                    type:
-                        status === 'completed'
-                            ? 'project-completed'
-                            : 'project-updated',
-                });
-            }
-
-
-            for (
-                const recipient of recipients
-            ) {
-                await notifyUser({
-                    recipient:
-                        recipient.id,
-
-                    sender:
-                        req.user.mongoId,
-
-                    type:
-                        recipient.type,
-
-                    title:
-                        recipient.title,
-
-                    message:
-                        `تم تغيير حالة مشروع "${project.projectName}" إلى ${status}.`,
-
-                    project:
-                        project._id,
-
-                    link:
-                        `/designer/projects/${project._id}`,
-                });
-            }
 
 
             // Avoid unused variable warning in

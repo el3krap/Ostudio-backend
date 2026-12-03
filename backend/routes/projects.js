@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 
 const Project = require('../models/Project');
 const User = require('../models/User');
-const Notification = require('../models/Notification');
+const { notifyUsers, getManagerIds } = require('../utils/notify');
 
 const {
     authenticateUser,
@@ -58,6 +58,15 @@ const getCurrentUser = async (req) => {
     }
 
     return User.findById(userId);
+};
+
+// Returns the id whether the value is a populated doc or a raw ObjectId.
+const idOf = (value) => {
+    if (!value) {
+        return null;
+    }
+
+    return value._id || value;
 };
 
 const isHigherRole = (role) => {
@@ -171,6 +180,28 @@ router.post(
                 createdBy: currentUser._id
             };
 
+            // --------------------------------------------------------
+            // Assigned Coordinator (required)
+            // --------------------------------------------------------
+
+            const { assignedCoordinator } = req.body;
+
+            if (!assignedCoordinator || !isValidObjectId(assignedCoordinator)) {
+                return res.status(400).json({ success: false, message: 'اختار المنسق المسؤول.' });
+            }
+
+            const coordinator = await User.findOne({
+                _id: assignedCoordinator,
+                role: 'coordinator',
+                status: { $in: ACTIVE_STATUSES },
+            }).select('_id');
+
+            if (!coordinator) {
+                return res.status(400).json({ success: false, message: 'المنسق المختار غير نشط أو غير صالح.' });
+            }
+
+            projectData.assignedCoordinator = coordinator._id;
+
             // Preserve compatibility fields when they exist
             if (briefName !== undefined) {
                 projectData.briefName = briefName;
@@ -239,34 +270,20 @@ router.post(
             await newProject.save();
 
             // --------------------------------------------------------
-            // Notify all active Coordinators
+            // Notify all Managers + the selected Coordinator only
             // --------------------------------------------------------
 
             try {
-                const coordinators = await User.find({
-                    role: 'coordinator',
-                    status: {
-                        $in: ACTIVE_STATUSES
-                    }
-                }).select('_id');
+                const managerIds = await getManagerIds();
 
-                if (coordinators.length > 0) {
-                    const notifications =
-                        coordinators.map((coordinator) => ({
-                            recipient: coordinator._id,
-                            sender: currentUser._id,
-                            type: 'project-created',
-                            title: 'تم إضافة مشروع جديد',
-                            message:
-                                `تم إضافة مشروع جديد: ${newProject.projectName}`,
-                            project: newProject._id,
-                            isRead: false
-                        }));
-
-                    await Notification.insertMany(
-                        notifications
-                    );
-                }
+                await notifyUsers({
+                    recipients: [...managerIds, coordinator._id],
+                    sender: currentUser._id,
+                    type: 'project-created',
+                    title: 'مشروع جديد',
+                    message: `${currentUser.name} أنشأ مشروع جديد: ${newProject.projectName}`,
+                    project: newProject._id,
+                });
             } catch (notificationError) {
                 console.error(
                     'Project creation notification error:',
@@ -399,6 +416,36 @@ router.get(
                     'حدث خطأ أثناء جلب المشاريع.',
                 error: err.message
             });
+        }
+    }
+);
+
+// ============================================================
+// 2.5 GET ACTIVE COORDINATORS (for Account Manager project creation)
+// ============================================================
+//
+// GET /api/projects/coordinators
+//
+// IMPORTANT: must be declared BEFORE router.get('/:id'),
+// otherwise Express treats "coordinators" as an id.
+//
+// ============================================================
+
+router.get(
+    '/coordinators',
+    authenticateUser,
+    requireProjectCreator,
+    async (req, res) => {
+        try {
+            const coordinators = await User.find({
+                role: 'coordinator',
+                status: { $in: ACTIVE_STATUSES },
+            }).select('_id name email role').sort({ name: 1 }).lean();
+
+            return res.status(200).json({ success: true, coordinators });
+        } catch (err) {
+            console.error('Get coordinators error:', err);
+            return res.status(500).json({ success: false, message: 'تعذر تحميل المنسقين.' });
         }
     }
 );
@@ -622,8 +669,7 @@ router.put(
                 'description',
                 'startDate',
                 'deadline',
-                'coordinatorNotes',
-                'status'
+                'coordinatorNotes'
             ];
 
             const updateData = {};
@@ -730,61 +776,33 @@ router.put(
                 );
 
             // --------------------------------------------------------
-            // Notify relevant users about update
+            // Notify relevant users about update / completion
             //
-            // Do not notify the person who performed the update.
+            // `project` is the OLD doc loaded before the update,
+            // so comparing its status with `updated.status` is safe.
+            // notifyUsers is expected to skip the sender.
             // --------------------------------------------------------
 
             try {
-                const recipients = new Set();
+                const justCompleted =
+                    project.status !== 'completed' &&
+                    updated.status === 'completed';
 
-                if (
-                    updated.createdBy?._id &&
-                    updated.createdBy._id.toString() !==
-                        currentUser._id.toString()
-                ) {
-                    recipients.add(
-                        updated.createdBy._id.toString()
-                    );
-                }
-
-                if (
-                    updated.assignedDesigner?._id &&
-                    updated.assignedDesigner._id.toString() !==
-                        currentUser._id.toString()
-                ) {
-                    recipients.add(
-                        updated.assignedDesigner._id.toString()
-                    );
-                }
-
-                if (
-                    updated.assignedPresenter?._id &&
-                    updated.assignedPresenter._id.toString() !==
-                        currentUser._id.toString()
-                ) {
-                    recipients.add(
-                        updated.assignedPresenter._id.toString()
-                    );
-                }
-
-                if (recipients.size > 0) {
-                    await Notification.insertMany(
-                        Array.from(recipients).map(
-                            (recipientId) => ({
-                                recipient: recipientId,
-                                sender: currentUser._id,
-                                type: 'project-updated',
-                                title:
-                                    'تم تحديث مشروع',
-                                message:
-                                    `تم تحديث المشروع: ${updated.projectName}`,
-                                project: updated._id,
-                                isRead: false
-                            })
-                        )
-                    );
-                }
+                await notifyUsers({
+                    recipients: [
+                        idOf(updated.createdBy),
+                        idOf(updated.assignedCoordinator),
+                        idOf(updated.assignedDesigner),
+                        idOf(updated.assignedPresenter),
+                    ],
+                    sender: currentUser._id,
+                    type: justCompleted ? 'project-completed' : 'project-updated',
+                    title: justCompleted ? 'تم الانتهاء من المشروع' : 'تم تحديث مشروع',
+                    message: justCompleted
+                        ? `${currentUser.name} أنهى المشروع: ${updated.projectName}`
+                        : `${currentUser.name} حدّث المشروع: ${updated.projectName}`,
+                    project: updated._id,
+                });
             } catch (notificationError) {
                 console.error(
                     'Project update notification error:',
@@ -917,16 +935,13 @@ router.put(
                     designer._id.toString()
             ) {
                 try {
-                    await Notification.create({
-                        recipient: designer._id,
+                    await notifyUsers({
+                        recipients: [designer._id],
                         sender: currentUser._id,
                         type: 'project-assigned',
-                        title:
-                            'تم تكليفك بمشروع',
-                        message:
-                            `تم تكليفك بالعمل على مشروع: ${project.projectName}`,
+                        title: 'تم تكليفك بمشروع',
+                        message: `${currentUser.name} كلّفك بالعمل على مشروع: ${project.projectName}`,
                         project: project._id,
-                        isRead: false
                     });
                 } catch (notificationError) {
                     console.error(
@@ -1072,17 +1087,13 @@ router.put(
                     presenter._id.toString()
             ) {
                 try {
-                    await Notification.create({
-                        recipient: presenter._id,
+                    await notifyUsers({
+                        recipients: [presenter._id],
                         sender: currentUser._id,
-                        type:
-                            'presentation-assigned',
-                        title:
-                            'تم تكليفك بعمل Presentation',
-                        message:
-                            `تم تكليفك بعمل الـ Presentation للمشروع: ${project.projectName}`,
+                        type: 'presentation-assigned',
+                        title: 'تم تكليفك بعمل Presentation',
+                        message: `${currentUser.name} كلّفك بعمل الـ Presentation للمشروع: ${project.projectName}`,
                         project: project._id,
-                        isRead: false
                     });
                 } catch (notificationError) {
                     console.error(

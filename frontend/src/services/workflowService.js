@@ -1,0 +1,32 @@
+import { getCurrentIdToken } from './authService';
+
+const API = (import.meta.env.VITE_API_URL || 'http://localhost:8080/api').replace(/\/+$/, '');
+
+async function request(endpoint, body) {
+    const token = await getCurrentIdToken();
+
+    const res = await fetch(`${API}${endpoint}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body || {}),
+    });
+
+    const data = await res.json().catch(() => null);
+
+    if (!res.ok) {
+        const err = new Error(data?.message || 'حدث خطأ.');
+        err.status = res.status;
+        throw err;
+    }
+
+    return data;
+}
+
+export const reviewCheckpoint = (projectId, checkpointId, action, revisionNote = '') =>
+    request(`/workflow/projects/${projectId}/checkpoints/${checkpointId}/review`, { action, revisionNote });
+
+export const startRender = (projectId) =>
+    request(`/workflow/projects/${projectId}/start-render`);
+
+export const finishProject = (projectId) =>
+    request(`/workflow/projects/${projectId}/finish`);
