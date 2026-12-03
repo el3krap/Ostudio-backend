@@ -1,3 +1,4 @@
+// frontend/src/pages/Coordinator/CoordinatorDashboard.jsx
 
 import React, {
     useCallback,
@@ -20,17 +21,21 @@ import {
     getProjects,
     getCoordinatorSummary,
     getAvailableCoordinators,
-    createProject
+    createProject,
+    uploadProjectBrief
 } from '../../services/coordinatorService';
 
 /* =========================================================
    Constants
 ========================================================= */
 
+// الحد الأقصى لحجم ملف البريف (لازم يطابق حد الـ backend).
+const MAX_BRIEF_SIZE = 4 * 1024 * 1024;
+const MAX_BRIEF_SIZE_LABEL = '4MB';
+
 const EMPTY_FORM = {
     projectName: '',
     assignedCoordinator: '',
-    brief: '',
     description: '',
     managerNotes: '',
     startDate: '',
@@ -61,13 +66,32 @@ function getProjectName(project) {
     );
 }
 
+function isUrl(value) {
+    return /^https?:\/\//i.test(String(value || '').trim());
+}
+
+// brief بقى رابط ملف، فمينفعش يتعرض كوصف إلا لو نص عادي (مش رابط).
 function getProjectDescription(project) {
+    const brief = project?.brief;
+
     return (
         project?.description ||
-        project?.brief ||
+        project?.managerNotes ||
         project?.briefName ||
+        (brief && !isUrl(brief) ? brief : '') ||
         'لا يوجد وصف للمشروع.'
     );
+}
+
+// رابط البريف (بيرجع فاضي لو القيمة مش رابط حقيقي).
+function getBriefUrl(project) {
+    const value = String(
+        project?.briefFileUrl ||
+        project?.brief ||
+        ''
+    ).trim();
+
+    return isUrl(value) ? value : '';
 }
 
 function getDesignerName(project) {
@@ -186,8 +210,6 @@ export default function CoordinatorDashboard() {
 
     const [briefFile, setBriefFile] = useState(null);
 
-    const [uploadProgress, setUploadProgress] = useState(0);
-
     /* Coordinators */
 
     const [coordinators, setCoordinators] = useState([]);
@@ -300,7 +322,6 @@ export default function CoordinatorDashboard() {
     const resetForm = () => {
         setFormData({ ...EMPTY_FORM });
         setBriefFile(null);
-        setUploadProgress(0);
     };
 
     /* =====================================================
@@ -363,14 +384,25 @@ export default function CoordinatorDashboard() {
 
     /* =====================================================
        Handle Brief File
+       أي نوع ملف مسموح، مع حد أقصى للحجم فقط
     ===================================================== */
 
     const handleBriefFileChange = (event) => {
         const file = event.target.files?.[0] || null;
 
-        setBriefFile(file);
+        if (file && file.size > MAX_BRIEF_SIZE) {
+            setError(
+                `حجم الملف كبير جدًا، الحد الأقصى ${MAX_BRIEF_SIZE_LABEL}.`
+            );
 
-        setUploadProgress(0);
+            event.target.value = '';
+            setBriefFile(null);
+
+            return;
+        }
+
+        setError('');
+        setBriefFile(file);
     };
 
     /* =====================================================
@@ -404,14 +436,20 @@ export default function CoordinatorDashboard() {
 
             setError('');
 
-            /*
-              تمرير بيانات المشروع بنفس طريقة الخدمة الحالية.
-              حقل brief هنا نصي وليس الملف المختار.
-            */
+            let briefUpload = {
+                url: '',
+                fileName: ''
+            };
+
+            if (briefFile) {
+                briefUpload = await uploadProjectBrief(briefFile);
+            }
 
             await createProject({
                 ...formData,
-                projectName: formData.projectName.trim()
+                projectName: formData.projectName.trim(),
+                brief: briefUpload.url,
+                briefName: briefUpload.fileName
             });
 
             resetForm();
@@ -826,6 +864,8 @@ export default function CoordinatorDashboard() {
 
                                 const status = normalizeStatus(project.status);
 
+                                const briefUrl = getBriefUrl(project);
+
                                 return (
 
                                     <article
@@ -902,6 +942,17 @@ export default function CoordinatorDashboard() {
                                             </div>
 
                                         </div>
+
+                                        {briefUrl && (
+                                            <a
+                                                className="brief-link"
+                                                href={briefUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                            >
+                                                📎 {project?.briefName || 'فتح البريف'}
+                                            </a>
+                                        )}
 
                                         <div className="project-actions">
 
@@ -1016,13 +1067,17 @@ export default function CoordinatorDashboard() {
                                     <strong>Brief</strong>
                                 </label>
 
+                                {/* مفيش accept، يعني أي نوع ملف مقبول */}
                                 <input
                                     id="briefFile"
                                     type="file"
-                                    accept=".pdf,.doc,.docx,.ppt,.pptx,.zip,.rar,.png,.jpg,.jpeg"
                                     onChange={handleBriefFileChange}
                                     disabled={creatingProject}
                                 />
+
+                                <small className="field-hint">
+                                    أي نوع ملف (صورة، PDF، Word، Excel، ZIP...) - الحد الأقصى {MAX_BRIEF_SIZE_LABEL}
+                                </small>
 
                                 {briefFile && (
 
@@ -1040,34 +1095,11 @@ export default function CoordinatorDashboard() {
 
                                 {creatingProject && briefFile && (
 
-                                    <div className="brief-upload-progress">
-
-                                        <div>
-                                            <span>ملف Brief محدد</span>
-                                            <strong>{uploadProgress}%</strong>
-                                        </div>
-
-                                        <progress
-                                            value={uploadProgress}
-                                            max="100"
-                                        />
-
-                                        <small>
-                                            رفع الملف غير مفعّل بعد في خدمة المشروع الحالية.
-                                        </small>
-
-                                    </div>
+                                    <small className="selected-file">
+                                        جاري رفع الملف وإنشاء المشروع...
+                                    </small>
 
                                 )}
-
-                                <input
-                                    type="text"
-                                    name="brief"
-                                    value={formData.brief}
-                                    onChange={handleInputChange}
-                                    placeholder="اسم / وصف الـ Brief (اختياري)"
-                                    disabled={creatingProject}
-                                />
 
                             </div>
 
@@ -1177,7 +1209,7 @@ export default function CoordinatorDashboard() {
                                             ? 'جاري تحميل Coordinators...'
                                             : coordinators.length === 0
                                                 ? 'لا توجد حسابات Coordinator نشطة'
-                                                : 'Choose Coordinator'}
+                                                : 'اختر الـ Coordinator'}
                                     </option>
 
                                     {coordinators.map(coordinator => {
@@ -1695,6 +1727,23 @@ export default function CoordinatorDashboard() {
                     font-size: 10px;
                 }
 
+                .brief-link {
+                    display: block;
+                    max-width: 100%;
+                    margin-bottom: 14px;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                    color: #1d4ed8;
+                    font-size: 11px;
+                    font-weight: 800;
+                    text-decoration: none;
+                }
+
+                .brief-link:hover {
+                    text-decoration: underline;
+                }
+
                 .project-actions {
                     display: grid;
                     grid-template-columns: 1fr 1fr;
@@ -1891,36 +1940,17 @@ export default function CoordinatorDashboard() {
                     line-height: 1.7;
                 }
 
+                .field-hint {
+                    display: block;
+                    color: #94a3b8;
+                    font-size: 10px;
+                }
+
                 .selected-file {
                     display: block;
                     color: #64748b;
                     font-size: 10px;
                     overflow-wrap: anywhere;
-                }
-
-                .brief-upload-progress {
-                    margin: 5px 0 10px;
-                }
-
-                .brief-upload-progress > div {
-                    display: flex;
-                    justify-content: space-between;
-                    margin-bottom: 6px;
-                    color: #475569;
-                    font-size: 10px;
-                }
-
-                .brief-upload-progress progress {
-                    width: 100%;
-                    height: 7px;
-                    accent-color: #2563eb;
-                }
-
-                .brief-upload-progress small {
-                    display: block;
-                    margin-top: 5px;
-                    color: #94a3b8;
-                    font-size: 10px;
                 }
 
                 .date-grid {

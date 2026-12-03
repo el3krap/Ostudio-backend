@@ -359,6 +359,25 @@ async function uploadBriefFile(
 }
 
 /* =========================================================
+   Upload Project Brief (alias)
+
+   نفس اسم الدالة المستخدم في Manager و Coordinator.
+   بتستخدم uploadBriefFile (فيها نسبة التقدم) وبترجّع
+   { url, fileName, mimeType, size }.
+========================================================= */
+
+async function uploadProjectBrief(file, onProgress = () => {}) {
+    const result = await uploadBriefFile(file, onProgress);
+
+    return {
+        url: result.url,
+        fileName: result.fileName,
+        mimeType: result.mimeType,
+        size: result.size
+    };
+}
+
+/* =========================================================
    Delete Uploaded Brief File
 
    Kept for backward compatibility with older page code.
@@ -717,6 +736,7 @@ export {
     accountManagerRequest,
 
     uploadBriefFile,
+    uploadProjectBrief,
     deleteUploadedBriefFile,
 
     getActiveCoordinators,
@@ -742,6 +762,7 @@ export default {
     accountManagerRequest,
 
     uploadBriefFile,
+    uploadProjectBrief,
     deleteUploadedBriefFile,
 
     getActiveCoordinators,

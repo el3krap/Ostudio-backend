@@ -1238,6 +1238,50 @@ async function markCheckpointsDoneAll(projectId) {
 }
 
 /* =========================================================
+   Upload Project Brief
+========================================================= */
+
+async function uploadProjectBrief(file) {
+    if (!file || typeof file !== 'object' || typeof file.name !== 'string') {
+        throw new Error('اختار ملف Brief صالحًا قبل الرفع.');
+    }
+
+    const token = await getAuthToken();
+    const formData = new FormData();
+    formData.append('file', file);
+
+    // مفيش Content-Type هنا: المتصفح بيحطه مع الـ boundary
+    const response = await fetch(`${API_BASE_URL}/coordinator/projects/upload-brief`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData
+    });
+
+    let data = null;
+
+    try {
+        data = await response.json();
+    } catch {
+        data = null;
+    }
+
+    if (!response.ok || !data?.url) {
+        throw new Error(
+            data?.message ||
+            data?.error ||
+            `فشل رفع ملف Brief (HTTP ${response.status}).`
+        );
+    }
+
+    return {
+        url: data.url,
+        fileName: data.fileName || file.name,
+        mimeType: data.mimeType || file.type || '',
+        size: data.size ?? file.size
+    };
+}
+
+/* =========================================================
    Generic Success Message
 ========================================================= */
 
@@ -1268,6 +1312,7 @@ export {
     getProjects,
     getAvailableCoordinators,
     createProject,
+    uploadProjectBrief,
     getAllProjects,
     getProject,
     getProjectDetails,
@@ -1330,6 +1375,7 @@ export default {
     getAllProjects,
     getProject,
     getProjectDetails,
+    uploadProjectBrief,
 
     updateProject,
     updateCoordinatorNotes,

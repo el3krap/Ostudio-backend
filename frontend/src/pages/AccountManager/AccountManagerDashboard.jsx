@@ -26,15 +26,39 @@ import {
 import {
     formatDate,
     getCoordinatorName,
-    getProjectSummary,
     getStatusClass,
     getStatusLabel,
     isCompletedStatus
 } from '../../utils/accountManagerHelpers';
 
+// الحد الأقصى لحجم ملف الـ Brief (4MB بسبب حد Vercel على حجم الطلب).
+// أي نوع ملف مقبول (صور، PDF، Word، Excel، ZIP...).
+const MAX_BRIEF_SIZE = 4 * 1024 * 1024;
+const MAX_BRIEF_SIZE_LABEL = '4MB';
+
+// brief بقى رابط ملف، فمينفعش يتعرض كوصف للمشروع.
+function getProjectDescription(project) {
+    return (
+        project?.description ||
+        project?.managerNotes ||
+        project?.briefName ||
+        'لا يوجد وصف للمشروع.'
+    );
+}
+
+// رابط البريف (بيرجع فاضي لو القيمة مش رابط حقيقي).
+function getBriefUrl(project) {
+    const value = String(
+        project?.briefFileUrl ||
+        project?.brief ||
+        ''
+    ).trim();
+
+    return /^https?:\/\//i.test(value) ? value : '';
+}
+
 const EMPTY_FORM = {
     projectName: '',
-    brief: '',
     description: '',
     startDate: '',
     deadline: '',
@@ -67,7 +91,6 @@ const AccountManagerDashboard = () => {
     const [formData, setFormData] = useState(EMPTY_FORM);
 
     const [briefFile, setBriefFile] = useState(null);
-    const [uploadProgress, setUploadProgress] = useState(0);
 
     /* =========================================
        LOAD CURRENT USER
@@ -174,13 +197,31 @@ const AccountManagerDashboard = () => {
     const resetForm = () => {
         setFormData(EMPTY_FORM);
         setBriefFile(null);
-        setUploadProgress(0);
 
         const fileInput = document.getElementById('briefFile');
 
         if (fileInput) {
             fileInput.value = '';
         }
+    };
+
+    // اختيار ملف البريف: أي نوع ملف مسموح، مع حد أقصى للحجم فقط
+    const handleBriefChange = (event) => {
+        const file = event.target.files?.[0] || null;
+
+        if (file && file.size > MAX_BRIEF_SIZE) {
+            setError(
+                `حجم الملف كبير جدًا، الحد الأقصى ${MAX_BRIEF_SIZE_LABEL}.`
+            );
+
+            event.target.value = '';
+            setBriefFile(null);
+
+            return;
+        }
+
+        setError('');
+        setBriefFile(file);
     };
 
     const openCreateModal = () => {
@@ -223,13 +264,11 @@ const AccountManagerDashboard = () => {
             await createProjectWithBrief({
                 projectName: formData.projectName.trim(),
                 assignedCoordinator: formData.assignedCoordinator,
-                brief: formData.brief.trim(),
                 description: formData.description.trim(),
                 startDate: formData.startDate || null,
                 deadline: formData.deadline || null,
                 managerNotes: formData.managerNotes.trim(),
-                briefFile,
-                onProgress: setUploadProgress
+                briefFile
             });
 
             resetForm();
@@ -440,8 +479,19 @@ const AccountManagerDashboard = () => {
                                         </h3>
 
                                         <p className="project-description">
-                                            {getProjectSummary(project)}
+                                            {getProjectDescription(project)}
                                         </p>
+
+                                        {getBriefUrl(project) && (
+                                            <a
+                                                className="brief-link"
+                                                href={getBriefUrl(project)}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                            >
+                                                📎 {project?.briefName || 'فتح البريف'}
+                                            </a>
+                                        )}
 
                                         <p className="project-coordinator">
                                             <strong>Coordinator المسؤول: </strong>
@@ -558,18 +608,17 @@ const AccountManagerDashboard = () => {
                                     <strong>Brief</strong>
                                 </label>
 
+                                {/* مفيش accept، يعني أي نوع ملف مقبول */}
                                 <input
                                     id="briefFile"
                                     type="file"
-                                    onChange={(event) => {
-                                        setBriefFile(
-                                            event.target.files?.[0] || null
-                                        );
-
-                                        setUploadProgress(0);
-                                    }}
+                                    onChange={handleBriefChange}
                                     disabled={creatingProject}
                                 />
+
+                                <small className="field-hint">
+                                    أي نوع ملف (صورة، PDF، Word، Excel، ZIP...) - الحد الأقصى {MAX_BRIEF_SIZE_LABEL}
+                                </small>
 
                                 {briefFile && (
                                     <small className="selected-file">
@@ -578,33 +627,6 @@ const AccountManagerDashboard = () => {
                                         {(briefFile.size / (1024 * 1024)).toFixed(2)} MB
                                     </small>
                                 )}
-
-                                {creatingProject && briefFile && (
-
-                                    <div className="brief-upload-progress">
-
-                                        <div>
-                                            <span>جاري رفع ملف الـ Brief</span>
-                                            <strong>{uploadProgress}%</strong>
-                                        </div>
-
-                                        <progress
-                                            value={uploadProgress}
-                                            max="100"
-                                        />
-
-                                    </div>
-
-                                )}
-
-                                <input
-                                    type="text"
-                                    name="brief"
-                                    value={formData.brief}
-                                    onChange={handleInputChange}
-                                    placeholder="اسم / وصف الـ Brief (اختياري)"
-                                    disabled={creatingProject}
-                                />
 
                             </div>
 
@@ -714,7 +736,7 @@ const AccountManagerDashboard = () => {
                                             ? 'جاري تحميل Coordinators...'
                                             : coordinators.length === 0
                                                 ? 'لا توجد حسابات Coordinator نشطة'
-                                                : 'Choose Coordinator'}
+                                                : 'اختر الـ Coordinator'}
                                     </option>
 
                                     {coordinators.map((coordinator) => {
@@ -1258,21 +1280,26 @@ const AccountManagerDashboard = () => {
                     overflow-wrap: anywhere;
                 }
 
-                .brief-upload-progress { margin: 5px 0 10px; }
-
-                .brief-upload-progress > div {
-                    display: flex;
-                    justify-content: space-between;
-                    margin-bottom: 6px;
-                    color: #475569;
+                .field-hint {
+                    display: block;
+                    color: #94a3b8;
                     font-size: 10px;
                 }
 
-                .brief-upload-progress progress {
-                    width: 100%;
-                    height: 7px;
-                    accent-color: #2563eb;
+                .brief-link {
+                    display: block;
+                    max-width: 100%;
+                    margin: 0 0 12px;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                    color: #1d4ed8;
+                    font-size: 11px;
+                    font-weight: 700;
+                    text-decoration: none;
                 }
+
+                .brief-link:hover { text-decoration: underline; }
 
                 .date-grid {
                     display: grid;
