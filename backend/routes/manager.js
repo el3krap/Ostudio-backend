@@ -3,6 +3,7 @@
 const express = require('express');
 const multer = require('multer');
 const mongoose = require('mongoose');
+const path = require('path');
 const cloudinary = require('cloudinary').v2;
 
 // Cloudinary credentials are read only from backend environment variables.
@@ -667,19 +668,32 @@ router.post(
                 });
             }
 
-            const safeOriginalName = String(req.file.originalname || 'brief-file')
-                .replace(/[\/]/g, '_')
-                .replace(/[^a-zA-Z0-9._-]/g, '_')
-                .slice(0, 120);
+            // الاسم والامتداد الأصلي (بنحافظ على الامتداد عشان الملف يتفتح صح)
+            const originalName = Buffer
+                .from(req.file.originalname || 'brief', 'latin1')
+                .toString('utf8');
+
+            const ext = path.extname(originalName).toLowerCase().replace(/[^.a-z0-9]/g, '');
+
+            const baseName = path
+                .basename(originalName, path.extname(originalName))
+                .replace(/[^a-zA-Z0-9_-]/g, '_')
+                .replace(/_+/g, '_')
+                .slice(0, 80) || 'brief';
+
+            const isImage = String(req.file.mimetype || '').startsWith('image/');
 
             const uploadResult = await new Promise((resolve, reject) => {
                 const uploadStream = cloudinary.uploader.upload_stream(
                     {
-                        resource_type: 'auto',
+                        // الصور image، وأي نوع تاني (PDF/Word/Excel/ZIP...) raw
+                        resource_type: isImage ? 'image' : 'raw',
                         folder: 'ostudio/briefs',
-                        use_filename: false,
-                        unique_filename: true,
-                        filename_override: safeOriginalName,
+                        // في raw لازم الامتداد يكون جزء من الـ public_id
+                        public_id: isImage
+                            ? `${Date.now()}-${baseName}`
+                            : `${Date.now()}-${baseName}${ext}`,
+                        overwrite: false,
                     },
                     (error, result) => {
                         if (error) return reject(error);
@@ -694,7 +708,7 @@ router.post(
             return res.status(201).json({
                 success: true,
                 url: uploadResult.secure_url,
-                fileName: req.file.originalname,
+                fileName: originalName,
                 mimeType: req.file.mimetype,
                 size: uploadResult.bytes || req.file.size,
                 publicId: uploadResult.public_id,
