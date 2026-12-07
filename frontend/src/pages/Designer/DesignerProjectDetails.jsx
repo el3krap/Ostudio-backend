@@ -643,6 +643,70 @@ export default function DesignerProjectDetails() {
 
 
     /* =====================================================
+       Quick upload (directly from the empty design box)
+    ===================================================== */
+
+    const quickUploadCheckpoint = async (checkpoint, file) => {
+        if (!file) return;
+
+        const checkpointId = getCheckpointId(checkpoint);
+
+        if (!checkpointId) {
+            setError('معرف الـ Checkpoint غير موجود.');
+            return;
+        }
+
+        try {
+            setCheckpointSaving(String(checkpointId));
+            setError('');
+            setSuccess('');
+            setUploadProgress(0);
+
+            const uploaded = await uploadDesignerFile(
+                file,
+                setUploadProgress
+            );
+
+            const payload = {
+                fileUrl: uploaded.url,
+                fileName: uploaded.fileName
+            };
+
+            const response = await updateCheckpoint(
+                projectId,
+                checkpointId,
+                payload
+            );
+
+            const updatedCheckpoint = response?.checkpoint || response;
+
+            setCheckpoints((previous) =>
+                previous.map((item) =>
+                    String(getCheckpointId(item)) === String(checkpointId)
+                        ? {
+                            ...item,
+                            ...updatedCheckpoint,
+                            ...payload
+                        }
+                        : item
+                )
+            );
+
+            setSuccess('تم رفع التصميم وإرساله للمنسق للمراجعة.');
+
+            await refreshCheckpoints();
+        } catch (err) {
+            console.error('Quick checkpoint upload error:', err);
+
+            setError(err?.message || 'تعذر رفع التصميم.');
+        } finally {
+            setCheckpointSaving('');
+            setUploadProgress(0);
+        }
+    };
+
+
+    /* =====================================================
        Render
     ===================================================== */
 
@@ -1305,6 +1369,35 @@ export default function DesignerProjectDetails() {
                                                         <div className="cp-design-empty">
                                                             <span>🖼️</span>
                                                             <small>لم ترفع تصميمًا لهذه المرحلة بعد</small>
+
+                                                            {canUpload && (
+                                                                <>
+                                                                    <input
+                                                                        id={`quick-upload-${checkpointId || index}`}
+                                                                        type="file"
+                                                                        className="cp-quick-input"
+                                                                        disabled={Boolean(checkpointSaving)}
+                                                                        onChange={(event) => {
+                                                                            const picked = event.target.files?.[0];
+
+                                                                            event.target.value = '';
+
+                                                                            quickUploadCheckpoint(checkpoint, picked);
+                                                                        }}
+                                                                    />
+
+                                                                    <label
+                                                                        htmlFor={`quick-upload-${checkpointId || index}`}
+                                                                        className={`cp-quick-upload ${
+                                                                            checkpointSaving ? 'disabled' : ''
+                                                                        }`}
+                                                                    >
+                                                                        {String(checkpointSaving) === String(checkpointId)
+                                                                            ? `جاري الرفع... ${uploadProgress}%`
+                                                                            : '📁 رفع صورة من الجهاز'}
+                                                                    </label>
+                                                                </>
+                                                            )}
                                                         </div>
                                                     )}
 
@@ -2268,6 +2361,32 @@ const pageStyles = `
     .cp-design-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; color: #94a3b8; text-align: center; }
     .cp-design-empty span { font-size: 26px; opacity: 0.7; }
     .cp-design-empty small { font-size: 11px; line-height: 1.6; }
+
+    .cp-quick-input { display: none; }
+
+    .cp-quick-upload {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        margin-top: 4px;
+        padding: 9px 16px;
+        border-radius: 9px;
+        background: #111827;
+        color: #ffffff;
+        cursor: pointer;
+        font-size: 11px;
+        font-weight: 800;
+        transition: 0.2s;
+    }
+
+    .cp-quick-upload:hover { background: #000000; }
+
+    .cp-quick-upload.disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+        pointer-events: none;
+    }
 
     .cp-actions {
         display: flex;
