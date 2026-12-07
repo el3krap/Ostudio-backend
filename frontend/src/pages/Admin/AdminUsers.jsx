@@ -68,6 +68,13 @@ const AdminUsers = () => {
     const [deleting, setDeleting] = useState(false);
     const [processingId, setProcessingId] = useState(null);
 
+    /* Pending requests */
+    const [pendingTarget, setPendingTarget] = useState(null);
+    const [showApproveModal, setShowApproveModal] = useState(false);
+    const [showRejectModal, setShowRejectModal] = useState(false);
+    const [pendingBusy, setPendingBusy] = useState(false);
+    const [pendingModalError, setPendingModalError] = useState('');
+
     const [editForm, setEditForm] = useState({
         name: '',
         email: '',
@@ -190,6 +197,9 @@ const AdminUsers = () => {
         String(getUserId(item)) ===
         String(getUserId(user));
 
+    const isPendingItem = (item) =>
+        item?.status === 'pending';
+
     /* =========================================================
        Load Users
     ========================================================= */
@@ -218,7 +228,7 @@ const AdminUsers = () => {
                     ['users', 'data']
                 );
 
-                const pendingUsers = getArray(
+                const pendingUsersList = getArray(
                     pendingResponse,
                     ['users', 'pendingUsers', 'data']
                 );
@@ -232,7 +242,7 @@ const AdminUsers = () => {
 
                 [
                     ...allUsers,
-                    ...pendingUsers
+                    ...pendingUsersList
                 ].forEach((item) => {
                     const id =
                         getUserId(item) ||
@@ -271,7 +281,7 @@ const AdminUsers = () => {
     }, [user, loadUsers]);
 
     /* =========================================================
-       Filter + Sort
+       Filter + Sort (المستخدمين - بدون الطلبات المعلقة)
        Order: Admin → Manager → Account Manager
               → Coordinator → Designer
     ========================================================= */
@@ -282,6 +292,11 @@ const AdminUsers = () => {
             .toLowerCase();
 
         const filtered = users.filter((item) => {
+            /* الطلبات المعلقة لها قسم خاص بها */
+            if (isPendingItem(item)) {
+                return false;
+            }
+
             const name =
                 item?.name ||
                 item?.displayName ||
@@ -335,6 +350,34 @@ const AdminUsers = () => {
         roleFilter,
         statusFilter
     ]);
+
+    /* =========================================================
+       Pending Requests List
+    ========================================================= */
+
+    const pendingRequests = useMemo(() => {
+        const normalizedSearch = searchTerm
+            .trim()
+            .toLowerCase();
+
+        return users
+            .filter((item) => isPendingItem(item))
+            .filter((item) => {
+                const text = `${item?.name || item?.displayName || ''} ${item?.email || ''}`.toLowerCase();
+
+                return (
+                    !normalizedSearch ||
+                    text.includes(normalizedSearch)
+                );
+            })
+            .sort((a, b) =>
+                getUserName(a).localeCompare(
+                    getUserName(b),
+                    'ar'
+                )
+            );
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [users, searchTerm]);
 
     /* =========================================================
        Statistics
@@ -653,6 +696,110 @@ const AdminUsers = () => {
     };
 
     /* =========================================================
+       Pending Requests: Approve / Reject
+    ========================================================= */
+
+    const openApproveModal = (item) => {
+        setPendingTarget(item);
+        setPendingModalError('');
+        setShowApproveModal(true);
+    };
+
+    const closeApproveModal = () => {
+        if (pendingBusy) {
+            return;
+        }
+
+        setShowApproveModal(false);
+        setPendingTarget(null);
+        setPendingModalError('');
+    };
+
+    const confirmApprove = async () => {
+        const userId = getUserId(pendingTarget);
+
+        if (!userId) {
+            return;
+        }
+
+        try {
+            setPendingBusy(true);
+            setPendingModalError('');
+
+            await approveUser(userId, null);
+
+            setUsers((previous) =>
+                previous.map((item) =>
+                    getUserId(item) === userId
+                        ? { ...item, status: 'active' }
+                        : item
+                )
+            );
+
+            setShowApproveModal(false);
+            setPendingTarget(null);
+        } catch (err) {
+            console.error('❌ Approve Error:', err);
+
+            setPendingModalError(
+                err?.message ||
+                'حدث خطأ أثناء الموافقة على الطلب.'
+            );
+        } finally {
+            setPendingBusy(false);
+        }
+    };
+
+    const openRejectModal = (item) => {
+        setPendingTarget(item);
+        setPendingModalError('');
+        setShowRejectModal(true);
+    };
+
+    const closeRejectModal = () => {
+        if (pendingBusy) {
+            return;
+        }
+
+        setShowRejectModal(false);
+        setPendingTarget(null);
+        setPendingModalError('');
+    };
+
+    const confirmReject = async () => {
+        const userId = getUserId(pendingTarget);
+
+        if (!userId) {
+            return;
+        }
+
+        try {
+            setPendingBusy(true);
+            setPendingModalError('');
+
+            await rejectUser(userId);
+
+            setUsers((previous) =>
+                previous.filter(
+                    (item) => getUserId(item) !== userId
+                )
+            );
+
+            setShowRejectModal(false);
+            setPendingTarget(null);
+        } catch (err) {
+            console.error('❌ Reject Error:', err);
+
+            setPendingModalError(
+                err?.message ||
+                'حدث خطأ أثناء حذف الطلب.'
+            );
+        } finally {
+            setPendingBusy(false);
+        }
+    };
+
+    /* =========================================================
        Logout
     ========================================================= */
 
@@ -875,7 +1022,6 @@ const AdminUsers = () => {
                         }
                     >
                         <option value="all">كل الحالات</option>
-                        <option value="pending">معلق</option>
                         <option value="active">نشط</option>
                         <option value="inactive">معطل</option>
                     </select>
@@ -1052,6 +1198,128 @@ const AdminUsers = () => {
                                     </div>
                                 );
                             })}
+
+                        </div>
+                    )}
+
+                </section>
+
+                {/* =================================================
+                    Pending Requests
+                ================================================= */}
+
+                <section className="users-section pending-section">
+
+                    <div className="results-header">
+
+                        <strong>الطلبات المعلقة</strong>
+
+                        <span>
+                            {pendingRequests.length} طلب
+                        </span>
+
+                    </div>
+
+                    {pendingRequests.length === 0 ? (
+
+                        <div className="empty-state">
+
+                            <div className="empty-icon">⏳</div>
+
+                            <h2>لا توجد طلبات معلقة</h2>
+
+                            <p>
+                                كل طلبات التسجيل تمت مراجعتها.
+                            </p>
+
+                        </div>
+
+                    ) : (
+
+                        <div className="users-table">
+
+                            <div className="table-row table-head">
+
+                                <span>المستخدم</span>
+                                <span>الدور</span>
+                                <span>الحالة</span>
+                                <span>الإجراءات</span>
+
+                            </div>
+
+                            {pendingRequests.map((item) => (
+                                <div
+                                    className="table-row"
+                                    key={getUserId(item) || item?.email}
+                                >
+
+                                    <div className="user-cell">
+
+                                        <div className="avatar">
+                                            {getUserName(item)
+                                                .charAt(0)
+                                                .toUpperCase()}
+                                        </div>
+
+                                        <div>
+
+                                            <strong>
+                                                {getUserName(item)}
+                                            </strong>
+
+                                            <span>
+                                                {item?.email ||
+                                                    'بدون بريد'}
+                                            </span>
+
+                                        </div>
+
+                                    </div>
+
+                                    <span>
+                                        <span
+                                            className={`role-badge ${getRoleClass(
+                                                item?.role
+                                            )}`}
+                                        >
+                                            {getRoleLabel(item?.role)}
+                                        </span>
+                                    </span>
+
+                                    <span>
+                                        <span className="status-badge pending">
+                                            {getStatusLabel(
+                                                item?.status
+                                            )}
+                                        </span>
+                                    </span>
+
+                                    <div className="actions">
+
+                                        <button
+                                            type="button"
+                                            className="activate"
+                                            onClick={() =>
+                                                openApproveModal(item)
+                                            }
+                                        >
+                                            موافقة
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            className="delete"
+                                            onClick={() =>
+                                                openRejectModal(item)
+                                            }
+                                        >
+                                            حذف
+                                        </button>
+
+                                    </div>
+
+                                </div>
+                            ))}
 
                         </div>
                     )}
@@ -1274,6 +1542,124 @@ const AdminUsers = () => {
                                 disabled={deleting}
                             >
                                 No
+                            </button>
+
+                        </div>
+
+                    </div>
+
+                </div>
+            )}
+
+            {/* =====================================================
+                Approve Pending Modal
+            ===================================================== */}
+
+            {showApproveModal && pendingTarget && (
+                <div
+                    className="modal-overlay"
+                    onMouseDown={(event) => {
+                        if (event.target === event.currentTarget) {
+                            closeApproveModal();
+                        }
+                    }}
+                >
+
+                    <div className="delete-modal">
+
+                        <div className="delete-icon approve-icon">
+                            ✓
+                        </div>
+
+                        <h2>
+                            هل أنت موافق على دخول{' '}
+                            {getUserName(pendingTarget)} على Ostudio؟
+                        </h2>
+
+                        <p>{pendingTarget?.email}</p>
+
+                        {pendingModalError && (
+                            <div className="modal-error">
+                                ⚠️ {pendingModalError}
+                            </div>
+                        )}
+
+                        <div className="modal-actions center">
+
+                            <button
+                                type="button"
+                                className="approve-confirm"
+                                onClick={confirmApprove}
+                                disabled={pendingBusy}
+                            >
+                                {pendingBusy ? '...' : 'موافقة'}
+                            </button>
+
+                            <button
+                                type="button"
+                                className="cancel-button"
+                                onClick={closeApproveModal}
+                                disabled={pendingBusy}
+                            >
+                                إلغاء
+                            </button>
+
+                        </div>
+
+                    </div>
+
+                </div>
+            )}
+
+            {/* =====================================================
+                Reject Pending Modal
+            ===================================================== */}
+
+            {showRejectModal && pendingTarget && (
+                <div
+                    className="modal-overlay"
+                    onMouseDown={(event) => {
+                        if (event.target === event.currentTarget) {
+                            closeRejectModal();
+                        }
+                    }}
+                >
+
+                    <div className="delete-modal">
+
+                        <div className="delete-icon">🗑️</div>
+
+                        <h2>
+                            هل تريد حذف{' '}
+                            {getUserName(pendingTarget)} نهائيا؟
+                        </h2>
+
+                        <p>{pendingTarget?.email}</p>
+
+                        {pendingModalError && (
+                            <div className="modal-error">
+                                ⚠️ {pendingModalError}
+                            </div>
+                        )}
+
+                        <div className="modal-actions center">
+
+                            <button
+                                type="button"
+                                className="danger-confirm"
+                                onClick={confirmReject}
+                                disabled={pendingBusy}
+                            >
+                                {pendingBusy ? '...' : 'حذف'}
+                            </button>
+
+                            <button
+                                type="button"
+                                className="cancel-button"
+                                onClick={closeRejectModal}
+                                disabled={pendingBusy}
+                            >
+                                لا
                             </button>
 
                         </div>
@@ -1737,6 +2123,14 @@ const AdminUsers = () => {
                     font-size: 11px;
                 }
 
+                .pending-section {
+                    margin-top: 32px;
+                }
+
+                .pending-section .empty-state {
+                    min-height: 180px;
+                }
+
                 .modal-overlay {
                     position: fixed;
                     inset: 0;
@@ -1903,9 +2297,16 @@ const AdminUsers = () => {
                     font-size: 25px;
                 }
 
+                .delete-icon.approve-icon {
+                    background: #ecfdf5;
+                    color: #047857;
+                    font-weight: 800;
+                }
+
                 .delete-modal h2 {
                     margin: 0 0 9px;
                     font-size: 19px;
+                    line-height: 1.6;
                 }
 
                 .delete-modal p {
@@ -1932,6 +2333,21 @@ const AdminUsers = () => {
                 }
 
                 .danger-confirm:disabled {
+                    opacity: 0.6;
+                    cursor: not-allowed;
+                }
+
+                .approve-confirm {
+                    border: none;
+                    background: #059669;
+                    color: #ffffff;
+                }
+
+                .approve-confirm:hover {
+                    background: #047857;
+                }
+
+                .approve-confirm:disabled {
                     opacity: 0.6;
                     cursor: not-allowed;
                 }
