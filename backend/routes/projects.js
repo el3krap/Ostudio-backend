@@ -39,7 +39,8 @@ const populateProject = (query) => {
     return query
         .populate('createdBy', 'name email role')
         .populate('assignedDesigner', 'name email role')
-        .populate('assignedPresenter', 'name email role');
+        .populate('assignedPresenter', 'name email role')
+        .populate('assignedCoordinator', 'name email role');
 };
 
 const getUserId = (req) => {

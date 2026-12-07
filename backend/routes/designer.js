@@ -8,7 +8,11 @@ const router = express.Router();
 
 const Project = require('../models/Project');
 
-const { notifyUsers, getOwners } = require('../utils/notify');
+const {
+    notifyUsers,
+    getOwners,
+    getManagerIds,
+} = require('../utils/notify');
 
 const {
     authenticateUser,
@@ -79,6 +83,48 @@ function normalizeDate(value) {
     }
 
     return date;
+}
+
+
+// ======================================================
+// SAFE NOTIFICATIONS
+// ======================================================
+//
+// الإشعارات أمر ثانوي: لو فشل إنشاء إشعار (نوع غير مسجل،
+// مشكلة اتصال ... إلخ) لا يجب أن يفشل الطلب الأساسي
+// بعد أن تم حفظ البيانات فعلًا.
+//
+// المستلمون = منشئ المشروع + المنسق المسؤول + كل المديرين.
+// يفترض أن notifyUsers تزيل القيم الفارغة والتكرار
+// وتستثني المرسل (sender).
+// ======================================================
+
+async function safeNotify(project, payload) {
+    try {
+        let managerIds = [];
+
+        try {
+            managerIds = await getManagerIds();
+        } catch (managerError) {
+            console.error(
+                'Notification managers lookup error:',
+                managerError
+            );
+        }
+
+        await notifyUsers({
+            recipients: [
+                ...getOwners(project),
+                ...managerIds,
+            ],
+            ...payload,
+        });
+    } catch (notificationError) {
+        console.error(
+            'Designer notification error:',
+            notificationError
+        );
+    }
 }
 
 
@@ -621,11 +667,11 @@ router.put(
             );
 
             // Notify the project owners (creator + assigned coordinator)
-            // when a Designer submits/re-submits a checkpoint file.
-            await notifyUsers({
-                recipients: getOwners(updatedProject), // منشئ المشروع + المنسق المسؤول
+            // and the managers when a Designer submits/re-submits a
+            // checkpoint file. A notification failure never fails the upload.
+            await safeNotify(updatedProject, {
                 sender: req.user.mongoId,
-                type: 'checkpoint-file-submitted',
+                type: 'checkpoint-submitted',
                 title: 'تم رفع تصميم Checkpoint',
                 message: `${req.user.name || 'المصمم'} رفع تصميم المرحلة "${updatedCheckpoint?.title || ''}" في مشروع "${updatedProject.projectName}".`,
                 project: updatedProject._id,
@@ -766,8 +812,7 @@ router.put(
                 updatedProject.renderFileLink &&
                 updatedProject.renderFileLink !== previousRenderLink
             ) {
-                await notifyUsers({
-                    recipients: getOwners(updatedProject),
+                await safeNotify(updatedProject, {
                     sender: req.user.mongoId,
                     type: 'render-uploaded',
                     title: 'تم رفع ملف الـ Render',
@@ -909,8 +954,7 @@ router.put(
                 updatedProject.presentationFileLink &&
                 updatedProject.presentationFileLink !== previousPresentationLink
             ) {
-                await notifyUsers({
-                    recipients: getOwners(updatedProject),
+                await safeNotify(updatedProject, {
                     sender: req.user.mongoId,
                     type: 'presentation-uploaded',
                     title: 'تم رفع الـ Presentation',
@@ -1113,17 +1157,16 @@ router.put(
 
 
             // --------------------------------------------------
-            // Notify Project Owners
+            // Notify Project Owners + Managers
             // (the link is built per recipient role)
             // --------------------------------------------------
 
-            await notifyUsers({
-                recipients: getOwners(project),
+            await safeNotify(updatedProject, {
                 sender: req.user.mongoId,
                 type: 'project-updated',
                 title: 'تم تحديث المشروع',
-                message: `تم تحديث بيانات العمل في مشروع "${project.projectName}".`,
-                project: project._id,
+                message: `تم تحديث بيانات العمل في مشروع "${updatedProject.projectName}".`,
+                project: updatedProject._id,
             });
 
 
