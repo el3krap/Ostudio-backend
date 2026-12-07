@@ -108,7 +108,7 @@ function isImageFile(url, name) {
     return pattern.test(String(name || '')) || pattern.test(String(url || ''));
 }
 
-/** يفصل رابط ملف الـ Brief عن نصه */
+/** يفصل رابط ملف الـ Brief عن نصه واسمه */
 function getBriefInfo(project) {
     const brief = String(project?.brief || '').trim();
 
@@ -116,11 +116,21 @@ function getBriefInfo(project) {
         project?.briefFileUrl ||
         (isUrl(brief) ? brief : '');
 
-    const text = isUrl(brief)
+    const name =
+        project?.briefFileName ||
+        (isUrl(project?.briefName) ? '' : project?.briefName) ||
+        'فتح ملف الـ Brief';
+
+    let text = isUrl(brief)
         ? ''
         : (brief || (isUrl(project?.briefName) ? '' : project?.briefName) || '');
 
-    return { url, text };
+    // لو النص هو نفسه اسم الملف، منكررهوش
+    if (url && text === name) {
+        text = '';
+    }
+
+    return { url, text, name };
 }
 
 function getPersonName(value, fallbackName) {
@@ -176,37 +186,80 @@ const CHECKPOINT_STATE_LABELS = {
     waiting: 'بانتظار رفع التصميم'
 };
 
+/** كل المعرفات الممكنة للمستخدم أو الشخص (Mongo id / Firebase uid ...) */
+function collectIds(value) {
+    const ids = new Set();
+
+    const add = (item) => {
+        if (item !== undefined && item !== null && item !== '') {
+            ids.add(String(item));
+        }
+    };
+
+    if (!value) return ids;
+
+    if (typeof value !== 'object') {
+        add(value);
+        return ids;
+    }
+
+    add(value._id);
+    add(value.id);
+    add(value.mongoId);
+    add(value.uid);
+    add(value.firebaseUid);
+
+    return ids;
+}
+
+function getEmail(value) {
+    if (!value || typeof value !== 'object') return '';
+
+    return String(value.email || '').trim().toLowerCase();
+}
+
+/**
+ * هل المستخدم هو نفس الشخص؟
+ * بنقارن بكل المعرفات الممكنة، وبالإيميل كاحتياطي،
+ * لأن الـ id اللي في بيانات تسجيل الدخول ممكن يكون Firebase uid
+ * بينما المشروع بيرجّع Mongo _id.
+ */
+function isSamePerson(user, person, fallbackId = '') {
+    if (!user || (!person && !fallbackId)) return false;
+
+    const userIds = collectIds(user);
+    const personIds = collectIds(person);
+
+    if (fallbackId) {
+        personIds.add(String(fallbackId));
+    }
+
+    for (const id of userIds) {
+        if (personIds.has(id)) return true;
+    }
+
+    const userEmail = getEmail(user);
+    const personEmail = getEmail(person);
+
+    return Boolean(userEmail && personEmail && userEmail === personEmail);
+}
+
 /** main | presentation | both | assigned */
 function getAssignmentType(project, user) {
     if (!project || !user) {
         return 'assigned';
     }
 
-    const userId = getId(user) || user?.firebaseUid;
-
-    const mainDesigner = project?.assignedDesigner;
-    const presenter = project?.assignedPresenter;
-
-    const mainDesignerId =
-        project?.assignedDesignerId ||
-        getId(mainDesigner) ||
-        mainDesigner?.firebaseUid;
-
-    const presenterId =
-        project?.assignedPresenterId ||
-        getId(presenter) ||
-        presenter?.firebaseUid;
-
-    const isMain = Boolean(
-        userId &&
-        mainDesignerId &&
-        String(userId) === String(mainDesignerId)
+    const isMain = isSamePerson(
+        user,
+        project?.assignedDesigner,
+        project?.assignedDesignerId
     );
 
-    const isPresenter = Boolean(
-        userId &&
-        presenterId &&
-        String(userId) === String(presenterId)
+    const isPresenter = isSamePerson(
+        user,
+        project?.assignedPresenter,
+        project?.assignedPresenterId
     );
 
     if (isMain && isPresenter) return 'both';
@@ -416,6 +469,24 @@ export default function DesignerProjectDetails() {
             });
 
             const type = getAssignmentType(projectData, currentUser);
+
+            if (type === 'assigned') {
+                console.warn(
+                    'Designer is not matched as main designer or presenter. IDs:',
+                    {
+                        user: Array.from(collectIds(currentUser)),
+                        userEmail: getEmail(currentUser),
+                        assignedDesigner: Array.from(
+                            collectIds(projectData?.assignedDesigner)
+                        ),
+                        assignedDesignerId: projectData?.assignedDesignerId,
+                        assignedPresenter: Array.from(
+                            collectIds(projectData?.assignedPresenter)
+                        ),
+                        assignedPresenterId: projectData?.assignedPresenterId
+                    }
+                );
+            }
 
             /*
              * Checkpoints + Render belong to the main project designer only.
@@ -1057,10 +1128,10 @@ export default function DesignerProjectDetails() {
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="brief-link"
-                                        dir="ltr"
+                                        dir="auto"
                                         title={briefInfo.url}
                                     >
-                                        {briefInfo.url}
+                                        📎 {briefInfo.name}
                                     </a>
                                 ) : (
                                     !briefInfo.text && <strong>غير محدد</strong>
