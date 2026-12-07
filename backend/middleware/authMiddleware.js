@@ -141,7 +141,7 @@ async function authenticateUser(req, res, next) {
         }
 
         // Create or synchronize the MongoDB identity bridge.
-        // Project and Task references continue using MongoDB IDs.
+        // Project references continue using MongoDB IDs.
         if (mongoUser) {
             if (
                 mongoUser.firebaseUid &&
@@ -296,12 +296,6 @@ const requireProjectManager = requireRoles(
     'coordinator'
 );
 
-const requireTaskManager = requireRoles(
-    'admin',
-    'manager',
-    'coordinator'
-);
-
 const requireAnyRole = requireRoles(
     'admin',
     'manager',
@@ -326,6 +320,5 @@ module.exports = {
     requireDesigner,
     requireProjectCreator,
     requireProjectManager,
-    requireTaskManager,
     requireAnyRole
 };

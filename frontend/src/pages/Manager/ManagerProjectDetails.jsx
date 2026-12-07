@@ -28,11 +28,15 @@ import {
     assignDesigner,
     removeDesigner,
     assignPresenter,
-    removePresenter,
+    removePresenter
+} from '../../services/managerService';
+
+import {
     createCheckpoint,
     reviewCheckpoint,
-    markCheckpointsDoneAll
-} from '../../services/managerService';
+    startRender,
+    finishProject
+} from '../../services/workflowService';
 
 /* =========================================================
    Helpers
@@ -173,9 +177,9 @@ function getCheckpointFile(checkpoint) {
 
 function isCheckpointApproved(checkpoint) {
     return (
+        checkpoint?.reviewStatus === 'approved' ||
         checkpoint?.status === 'approved' ||
-        checkpoint?.isCompleted === true ||
-        checkpoint?.completed === true
+        checkpoint?.isCompleted === true
     );
 }
 
@@ -183,7 +187,10 @@ function isCheckpointApproved(checkpoint) {
 function getCheckpointState(checkpoint) {
     if (isCheckpointApproved(checkpoint)) return 'approved';
 
-    if (checkpoint?.status === 'revision_requested') return 'revision';
+    if (
+        checkpoint?.reviewStatus === 'revision_requested' ||
+        checkpoint?.status === 'revision_requested'
+    ) return 'revision';
 
     if (getCheckpointFile(checkpoint).url) return 'review';
 
@@ -420,8 +427,7 @@ export default function ManagerProjectDetails() {
                 renderStatus: form.renderStatus,
                 presentationFileLink: form.presentationFileLink.trim(),
                 presentationFileName: form.presentationFileName.trim(),
-                presenterNote: form.presenterNote.trim(),
-                status: form.status
+                presenterNote: form.presenterNote.trim()
             });
 
             const updatedProject = updated?.project || updated?.data || updated;
@@ -456,7 +462,9 @@ export default function ManagerProjectDetails() {
             setError('');
             setSuccess('');
 
-            const result = await updateProjectStatus(projectId, status);
+            const result = status === 'completed'
+                ? await finishProject(projectId)
+                : await updateProjectStatus(projectId, status);
 
             const updated = result?.project || result?.data || result;
 
@@ -596,7 +604,7 @@ export default function ManagerProjectDetails() {
             setError('');
             setSuccess('');
 
-            const response = await markCheckpointsDoneAll(projectId);
+            const response = await startRender(projectId);
 
             await refreshProjectFromResponse(response);
 
@@ -1095,20 +1103,6 @@ export default function ManagerProjectDetails() {
                                         placeholder="ملاحظات التنسيق..."
                                         disabled={saving}
                                     />
-                                </div>
-
-                                <div className="form-group">
-                                    <label>حالة المشروع</label>
-                                    <select
-                                        name="status"
-                                        value={form.status}
-                                        onChange={handleChange}
-                                        disabled={saving}
-                                    >
-                                        <option value="in-progress">قيد التنفيذ</option>
-                                        <option value="completed">مكتمل</option>
-                                        <option value="pending">معلق</option>
-                                    </select>
                                 </div>
 
                                 <div className="form-group">

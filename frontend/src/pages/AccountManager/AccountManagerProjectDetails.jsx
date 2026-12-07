@@ -13,6 +13,12 @@ import {
 } from '../../services/accountManagerService';
 
 import {
+    reviewCheckpoint,
+    startRender,
+    finishProject
+} from '../../services/workflowService';
+
+import {
     getCurrentUser,
     logoutUser
 } from '../../services/authService';
@@ -27,7 +33,6 @@ import {
     getPresenterName,
     getStatusClass,
     getStatusLabel,
-    isCheckpointDone,
     isCompletedStatus,
     isUrl
 } from '../../utils/accountManagerHelpers';
@@ -154,6 +159,71 @@ const AccountManagerProjectDetails = () => {
         setIsEditing(false);
         setError('');
     };
+
+    /* =========================================================
+       Workflow (Done / Edit / Start Render / Finished)
+    ========================================================= */
+
+    const [busy, setBusy] = useState('');
+    const [openEditId, setOpenEditId] = useState(null);
+    const [drafts, setDrafts] = useState({});
+
+    const applyResponse = async (response) => {
+        if (response?.project?._id) {
+            setProject(response.project);
+        } else {
+            await loadProject();
+        }
+    };
+
+    // بترجّع true لو العملية نجحت، و false لو فشلت
+    const runAction = async (key, action, successMessage) => {
+        try {
+            setBusy(key);
+            setError('');
+            setSuccess('');
+
+            const response = await action();
+            await applyResponse(response);
+
+            setSuccess(successMessage);
+
+            return true;
+        } catch (err) {
+            setError(err?.message || 'تعذر تنفيذ العملية.');
+
+            return false;
+        } finally {
+            setBusy('');
+        }
+    };
+
+    const handleReview = (checkpoint, action) => {
+        const id = checkpoint?._id || checkpoint?.id;
+        const note = (drafts[id] || '').trim();
+
+        if (action === 'request_revision' && !note) {
+            setError('اكتب التعديل المطلوب قبل الإرسال.');
+            return;
+        }
+
+        runAction(
+            String(id),
+            () => reviewCheckpoint(projectId, id, action, note),
+            action === 'approve' ? 'تم اعتماد التصميم.' : 'تم إرسال التعليق للمصمم.'
+        ).then((ok) => {
+            if (ok && action === 'request_revision') {
+                setOpenEditId(null);
+                setDrafts((d) => ({ ...d, [id]: '' }));
+            }
+        });
+    };
+
+    const handleStartRender = () =>
+        runAction('render', () => startRender(projectId), 'تم بدء مرحلة الـ Render.');
+
+    const handleFinish = () =>
+        runAction('finish', () => finishProject(projectId), 'تم إنهاء المشروع.');
 
     /* =========================================================
        Save
@@ -296,6 +366,13 @@ const AccountManagerProjectDetails = () => {
         ? project.checkpoints
         : [];
     const completed = isCompletedStatus(project.status);
+
+    const isApproved = (c) =>
+        c?.reviewStatus === 'approved' || c?.status === 'approved' || c?.isCompleted === true;
+
+    const approvedCount = checkpoints.filter(isApproved).length;
+    const allApproved = checkpoints.length > 0 && approvedCount === checkpoints.length;
+    const renderStarted = Boolean(project.isDoneAll);
 
     return (
         <div className="project-details-page">
@@ -627,6 +704,18 @@ const AccountManagerProjectDetails = () => {
                                         : 'المشروع ما زال قيد التنفيذ.'}
                                 </p>
 
+                                {!completed && (
+                                    <button
+                                        type="button"
+                                        className="save-button"
+                                        style={{ marginTop: 14, width: '100%' }}
+                                        disabled={!allApproved || busy === 'finish'}
+                                        onClick={handleFinish}
+                                    >
+                                        {busy === 'finish' ? 'جاري الإنهاء...' : 'Finished'}
+                                    </button>
+                                )}
+
                             </div>
 
                         </section>
@@ -702,68 +791,138 @@ const AccountManagerProjectDetails = () => {
 
                     ) : (
 
-                        <div className="checkpoints-list">
+                        <>
+                            <div className="checkpoints-list">
 
-                            {checkpoints.map((checkpoint, index) => {
-                                const done = isCheckpointDone(checkpoint);
+                                {checkpoints.map((checkpoint, index) => {
+                                    const done = isApproved(checkpoint);
 
-                                return (
-                                    <div
-                                        key={
-                                            checkpoint?.id ||
-                                            checkpoint?._id ||
-                                            index
-                                        }
-                                        className={`checkpoint ${
-                                            done ? 'completed' : ''
-                                        }`}
-                                    >
-
-                                        <div className="checkpoint-number">
-                                            {done ? '✓' : index + 1}
-                                        </div>
-
-                                        <div className="checkpoint-content">
-
-                                            <h3>
-                                                {checkpoint?.title ||
-                                                    `المرحلة ${index + 1}`}
-                                            </h3>
-
-                                            {checkpoint?.note && (
-                                                <p>{checkpoint.note}</p>
-                                            )}
-
-                                            {(checkpoint?.fileUrl ||
-                                                checkpoint?.imageLink) && (
-                                                <a
-                                                    href={
-                                                        checkpoint.fileUrl ||
-                                                        checkpoint.imageLink
-                                                    }
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                    className="file-link"
-                                                >
-                                                    📎 عرض الملف
-                                                </a>
-                                            )}
-
-                                        </div>
-
-                                        <span
-                                            className={`checkpoint-status ${
-                                                done ? 'completed' : 'pending'
+                                    return (
+                                        <div
+                                            key={
+                                                checkpoint?.id ||
+                                                checkpoint?._id ||
+                                                index
+                                            }
+                                            className={`checkpoint ${
+                                                done ? 'completed' : ''
                                             }`}
                                         >
-                                            {done ? 'مكتملة' : 'قيد التنفيذ'}
-                                        </span>
 
-                                    </div>
-                                );
-                            })}
+                                            <div className="checkpoint-number">
+                                                {done ? '✓' : index + 1}
+                                            </div>
 
-                        </div>
+                                            <div className="checkpoint-content">
+
+                                                <h3>
+                                                    {checkpoint?.title ||
+                                                        `المرحلة ${index + 1}`}
+                                                </h3>
+
+                                                {checkpoint?.note && (
+                                                    <p>{checkpoint.note}</p>
+                                                )}
+
+                                                {(checkpoint?.fileUrl ||
+                                                    checkpoint?.imageLink) && (
+                                                    <a
+                                                        href={
+                                                            checkpoint.fileUrl ||
+                                                            checkpoint.imageLink
+                                                        }
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="file-link"
+                                                    >
+                                                        📎 عرض الملف
+                                                    </a>
+                                                )}
+
+                                            </div>
+
+                                            {(() => {
+                                                const id = checkpoint?._id || checkpoint?.id;
+                                                const hasFile = Boolean(checkpoint?.fileUrl || checkpoint?.imageLink);
+                                                const canReview = hasFile && !done && !renderStarted;
+
+                                                return (
+                                                    <div className="cp-review">
+                                                        <div className="cp-review-buttons">
+                                                            <button
+                                                                type="button"
+                                                                className="save-button"
+                                                                disabled={!canReview || busy === String(id)}
+                                                                onClick={() => handleReview(checkpoint, 'approve')}
+                                                            >
+                                                                Done
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="cancel-button"
+                                                                disabled={!canReview || busy === String(id)}
+                                                                onClick={() => setOpenEditId(openEditId === id ? null : id)}
+                                                            >
+                                                                Edit
+                                                            </button>
+                                                        </div>
+
+                                                        {openEditId === id && (
+                                                            <div className="cp-review-edit">
+                                                                <textarea
+                                                                    rows={3}
+                                                                    dir="auto"
+                                                                    placeholder="اكتب التعديل المطلوب للمصمم..."
+                                                                    value={drafts[id] || ''}
+                                                                    onChange={(e) =>
+                                                                        setDrafts((d) => ({ ...d, [id]: e.target.value }))
+                                                                    }
+                                                                />
+                                                                <button
+                                                                    type="button"
+                                                                    className="save-button"
+                                                                    disabled={!(drafts[id] || '').trim() || busy === String(id)}
+                                                                    onClick={() => handleReview(checkpoint, 'request_revision')}
+                                                                >
+                                                                    إرسال التعليق
+                                                                </button>
+                                                            </div>
+                                                        )}
+
+                                                        {checkpoint?.revisionNote && !done && (
+                                                            <p className="cp-review-note" dir="auto">
+                                                                {checkpoint.revisionNote}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })()}
+
+                                            <span
+                                                className={`checkpoint-status ${
+                                                    done ? 'completed' : 'pending'
+                                                }`}
+                                            >
+                                                {done ? 'مكتملة' : 'قيد التنفيذ'}
+                                            </span>
+
+                                        </div>
+                                    );
+                                })}
+
+                            </div>
+
+                            <div style={{ textAlign: 'center', marginTop: 20 }}>
+                                <button
+                                    type="button"
+                                    className="save-button"
+                                    disabled={!allApproved || renderStarted || busy === 'render'}
+                                    onClick={handleStartRender}
+                                >
+                                    {renderStarted ? 'Render Started ✓' : 'Start Render'}
+                                </button>
+                            </div>
+                        </>
 
                     )}
 
@@ -1356,6 +1515,12 @@ const AccountManagerProjectDetails = () => {
 
                 .checkpoint-status.completed { background: #ecfdf5; color: #047857; }
                 .checkpoint-status.pending { background: #f3f4f6; color: #6b7280; }
+
+                .cp-review { display:flex; flex-direction:column; gap:8px; min-width:170px; }
+                .cp-review-buttons { display:flex; gap:6px; }
+                .cp-review-edit { display:flex; flex-direction:column; gap:6px; }
+                .cp-review-edit textarea { width:100%; padding:8px; border:1px solid #d1d5db; border-radius:8px; font-family:inherit; font-size:12px; }
+                .cp-review-note { margin:0; padding:8px; border-radius:8px; background:#fffbeb; color:#78350f; font-size:11px; }
 
                 .no-checkpoints,
                 .no-file {

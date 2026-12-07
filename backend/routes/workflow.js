@@ -18,7 +18,15 @@ router.use(
 const isApproved = (c) =>
     c.reviewStatus === 'approved' || c.status === 'approved';
 
-// المنسق المسؤول أو منشئ المشروع أو الأدمن فقط
+// بيرجّع المشروع مع أسماء المصممين والمنسق (populate) عشان الواجهة تعرضهم
+const loadPopulated = (id) =>
+    Project.findById(id)
+        .populate('createdBy', 'name email role')
+        .populate('assignedDesigner', 'name email role')
+        .populate('assignedPresenter', 'name email role')
+        .populate('assignedCoordinator', 'name email role');
+
+// المنسق المسؤول أو منشئ المشروع أو الأدمن أو المدير
 router.param('projectId', async (req, res, next, projectId) => {
     try {
         if (!mongoose.Types.ObjectId.isValid(projectId)) {
@@ -35,6 +43,7 @@ router.param('projectId', async (req, res, next, projectId) => {
 
         const allowed =
             req.user.role === 'admin' ||
+            req.user.role === 'manager' ||
             String(project.createdBy || '') === me ||
             String(project.assignedCoordinator || '') === me;
 
@@ -50,6 +59,59 @@ router.param('projectId', async (req, res, next, projectId) => {
     } catch (error) {
         console.error('Workflow authorization error:', error);
         return res.status(500).json({ success: false, message: 'Authorization failed.' });
+    }
+});
+
+
+// ------------------------------------------------------
+// إضافة Checkpoint جديدة
+// POST /api/workflow/projects/:projectId/checkpoints
+// body: { title, description }
+// ------------------------------------------------------
+router.post('/projects/:projectId/checkpoints', async (req, res) => {
+    try {
+        const project = req.project;
+        const { title, description = '' } = req.body || {};
+
+        if (typeof title !== 'string' || !title.trim()) {
+            return res.status(400).json({ success: false, message: 'Checkpoint title is required.' });
+        }
+
+        if (project.isDoneAll) {
+            return res.status(409).json({ success: false, message: 'Checkpoints are locked after rendering starts.' });
+        }
+
+        project.checkpoints.push({
+            title: title.trim(),
+            note: String(description).trim(),
+            status: 'pending',
+            reviewStatus: 'pending',
+            isCompleted: false,
+            fileHistory: [],
+            reviewHistory: [],
+        });
+
+        await project.save();
+
+        const checkpoint = project.checkpoints[project.checkpoints.length - 1];
+
+        await notifyUsers({
+            recipients: [project.assignedDesigner],
+            sender: req.user.mongoId,
+            type: 'checkpoint-created',
+            title: 'تمت إضافة Checkpoint جديدة',
+            message: `${req.user.name} أضاف المرحلة "${checkpoint.title}" إلى مشروع "${project.projectName}".`,
+            project: project._id,
+        });
+
+        return res.status(201).json({
+            success: true,
+            checkpoint,
+            project: await loadPopulated(project._id),
+        });
+    } catch (error) {
+        console.error('Workflow create checkpoint error:', error);
+        return res.status(500).json({ success: false, message: 'Failed to create checkpoint.' });
     }
 });
 
@@ -127,11 +189,13 @@ router.put('/projects/:projectId/checkpoints/:checkpointId/review', async (req, 
             project: project._id,
         });
 
+        const populatedProject = await loadPopulated(project._id);
+
         return res.status(200).json({
             success: true,
             checkpoint,
             checkpoints: project.checkpoints,
-            project,
+            project: populatedProject,
         });
     } catch (error) {
         console.error('Workflow review error:', error);
@@ -169,7 +233,11 @@ router.put('/projects/:projectId/start-render', async (req, res) => {
             project: project._id,
         });
 
-        return res.status(200).json({ success: true, isDoneAll: true, project });
+        return res.status(200).json({
+            success: true,
+            isDoneAll: true,
+            project: await loadPopulated(project._id),
+        });
     } catch (error) {
         console.error('Workflow start render error:', error);
         return res.status(500).json({ success: false, message: 'Failed to start render.' });
@@ -219,7 +287,10 @@ router.put('/projects/:projectId/finish', async (req, res) => {
             project: project._id,
         });
 
-        return res.status(200).json({ success: true, project });
+        return res.status(200).json({
+            success: true,
+            project: await loadPopulated(project._id),
+        });
     } catch (error) {
         console.error('Workflow finish error:', error);
         return res.status(500).json({ success: false, message: 'Failed to finish project.' });

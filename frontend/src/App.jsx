@@ -1,4 +1,3 @@
-
 import React from 'react';
 import {
     BrowserRouter,
@@ -26,7 +25,6 @@ import AdminProjects from './pages/Admin/AdminProjects';
 import ManagerDashboard from './pages/Manager/ManagerDashboard';
 import ManagerProjects from './pages/Manager/ManagerProjects';
 import ManagerProjectDetails from './pages/Manager/ManagerProjectDetails';
-import ManagerTasks from './pages/Manager/ManagerTasks';
 
 // =========================
 // Account Manager
@@ -41,7 +39,6 @@ import AccountManagerProjectDetails from './pages/AccountManager/AccountManagerP
 import CoordinatorDashboard from './pages/Coordinator/CoordinatorDashboard';
 import CoordinatorProjectDetails from './pages/Coordinator/CoordinatorProjectDetails';
 import CoordinatorAssignments from './pages/Coordinator/CoordinatorAssignments';
-import CoordinatorTasks from './pages/Coordinator/CoordinatorTasks';
 
 // =========================
 // Designer
@@ -49,51 +46,6 @@ import CoordinatorTasks from './pages/Coordinator/CoordinatorTasks';
 import DesignerDashboard from './pages/Designer/DesignerDashboard';
 import DesignerProjects from './pages/Designer/DesignerProjects';
 import DesignerProjectDetails from './pages/Designer/DesignerProjectDetails';
-
-// ======================================================
-// Temporary Designer Tasks Page
-// ======================================================
-
-function DesignerTasksFallback() {
-    return (
-        <div
-            dir="rtl"
-            style={{
-                minHeight: '100vh',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '24px',
-                fontFamily: 'Arial, sans-serif',
-                background: '#f8fafc',
-                textAlign: 'center'
-            }}
-        >
-            <h2>مهام المصمم</h2>
-
-            <p>
-                صفحة مهام المصمم غير متاحة حالياً.
-            </p>
-
-            <button
-                onClick={() => {
-                    window.location.href = '/designer/dashboard';
-                }}
-                style={{
-                    padding: '12px 24px',
-                    background: '#111827',
-                    color: '#fff',
-                    border: 'none',
-                    borderRadius: '8px',
-                    cursor: 'pointer'
-                }}
-            >
-                العودة إلى لوحة التحكم
-            </button>
-        </div>
-    );
-}
 
 // ======================================================
 // App
@@ -162,16 +114,6 @@ function App() {
                     element={<ManagerProjectDetails />}
                 />
 
-                <Route
-                    path="/manager/tasks"
-                    element={<ManagerTasks />}
-                />
-
-                <Route
-                    path="/manager/tasks/:taskId"
-                    element={<ManagerTasks />}
-                />
-
 
                 {/* ACCOUNT MANAGER ROUTES */}
 
@@ -208,16 +150,6 @@ function App() {
                     element={<CoordinatorAssignments />}
                 />
 
-                <Route
-                    path="/coordinator/tasks"
-                    element={<CoordinatorTasks />}
-                />
-
-                <Route
-                    path="/coordinator/tasks/:taskId"
-                    element={<CoordinatorTasks />}
-                />
-
 
                 {/* DESIGNER ROUTES */}
 
@@ -234,16 +166,6 @@ function App() {
                 <Route
                     path="/designer/projects/:projectId"
                     element={<DesignerProjectDetails />}
-                />
-
-                <Route
-                    path="/designer/tasks"
-                    element={<DesignerTasksFallback />}
-                />
-
-                <Route
-                    path="/designer/tasks/:taskId"
-                    element={<DesignerTasksFallback />}
                 />
 
 

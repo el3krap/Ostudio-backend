@@ -40,8 +40,7 @@ function getUserId(req) {
 function withRelations(query) {
     return query
         .populate('sender', 'name email role')
-        .populate('project', 'projectName status')
-        .populate('task', 'title status');
+        .populate('project', 'projectName status');
 }
 
 

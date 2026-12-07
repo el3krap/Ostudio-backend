@@ -22,11 +22,15 @@ import {
 import {
     getProject,
     updateProject,
-    updateProjectStatus,
+    updateProjectStatus
+} from '../../services/coordinatorService';
+
+import {
     createCheckpoint,
     reviewCheckpoint,
-    markCheckpointsDoneAll
-} from '../../services/coordinatorService';
+    startRender,
+    finishProject
+} from '../../services/workflowService';
 
 /* =========================================================
    Helpers
@@ -116,9 +120,9 @@ function getCheckpointFile(checkpoint) {
 
 function isCheckpointApproved(checkpoint) {
     return (
+        checkpoint?.reviewStatus === 'approved' ||
         checkpoint?.status === 'approved' ||
-        checkpoint?.isCompleted === true ||
-        checkpoint?.completed === true
+        checkpoint?.isCompleted === true
     );
 }
 
@@ -126,7 +130,10 @@ function isCheckpointApproved(checkpoint) {
 function getCheckpointState(checkpoint) {
     if (isCheckpointApproved(checkpoint)) return 'approved';
 
-    if (checkpoint?.status === 'revision_requested') return 'revision';
+    if (
+        checkpoint?.reviewStatus === 'revision_requested' ||
+        checkpoint?.status === 'revision_requested'
+    ) return 'revision';
 
     if (getCheckpointFile(checkpoint).url) return 'review';
 
@@ -346,7 +353,9 @@ export default function CoordinatorProjectDetails() {
             setError('');
             setSuccess('');
 
-            const result = await updateProjectStatus(projectId, status);
+            const result = status === 'completed'
+                ? await finishProject(projectId)
+                : await updateProjectStatus(projectId, status);
 
             const updated = result?.project || result?.data || result;
 
@@ -477,7 +486,7 @@ export default function CoordinatorProjectDetails() {
             setError('');
             setSuccess('');
 
-            const response = await markCheckpointsDoneAll(projectId);
+            const response = await startRender(projectId);
 
             refreshProjectFromResponse(response);
 

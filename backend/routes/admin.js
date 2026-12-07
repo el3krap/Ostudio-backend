@@ -8,7 +8,6 @@ const router = express.Router();
 const { firebaseAdminDb } = require('../config/firebaseAdmin');
 const User = require('../models/User');
 const Project = require('../models/Project');
-const Task = require('../models/Task');
 const Notification = require('../models/Notification');
 
 const {
@@ -195,52 +194,6 @@ function buildProjectUpdate(body = {}) {
 
     if (body.status !== undefined) {
         const allowedStatuses = [
-            'in-progress',
-            'completed',
-        ];
-
-        if (
-            allowedStatuses.includes(
-                body.status
-            )
-        ) {
-            data.status = body.status;
-        }
-    }
-
-
-    return data;
-}
-
-
-function buildTaskUpdate(body = {}) {
-    const data = {};
-
-    const stringFields = [
-        'title',
-        'description',
-        'fileLink',
-        'fileName',
-        'notes',
-    ];
-
-    stringFields.forEach((field) => {
-        if (body[field] !== undefined) {
-            data[field] =
-                String(body[field]);
-        }
-    });
-
-
-    if (body.deadline !== undefined) {
-        data.deadline =
-            normalizeDate(body.deadline);
-    }
-
-
-    if (body.status !== undefined) {
-        const allowedStatuses = [
-            'pending',
             'in-progress',
             'completed',
         ];
@@ -1491,291 +1444,6 @@ router.delete(
 
 
 // ======================================================
-// TASKS
-// ======================================================
-
-
-// ======================================================
-// GET ALL TASKS
-// ======================================================
-
-router.get(
-    '/tasks',
-    async (req, res) => {
-        try {
-
-            const tasks =
-                await Task.find({})
-                    .populate(
-                        'projectId',
-                        'projectName status'
-                    )
-                    .populate(
-                        'createdBy',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedTo',
-                        'name email role'
-                    )
-                    .sort({
-                        createdAt: -1,
-                    })
-                    .lean();
-
-
-            return res.status(200).json({
-                success: true,
-                tasks,
-                data: tasks,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Admin get tasks error:',
-                error
-            );
-
-            return res.status(500).json({
-                success: false,
-                message:
-                    'Failed to load tasks.',
-            });
-        }
-    }
-);
-
-
-// ======================================================
-// GET SINGLE TASK
-// ======================================================
-
-router.get(
-    '/tasks/:id',
-    async (req, res) => {
-        try {
-
-            const {
-                id,
-            } = req.params;
-
-
-            if (!isValidObjectId(id)) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid task ID.',
-                });
-            }
-
-
-            const task =
-                await Task.findById(id)
-                    .populate(
-                        'projectId',
-                        'projectName status'
-                    )
-                    .populate(
-                        'createdBy',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedTo',
-                        'name email role'
-                    );
-
-
-            if (!task) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Task not found.',
-                });
-            }
-
-
-            return res.status(200).json({
-                success: true,
-                task,
-                data: task,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Admin get task error:',
-                error
-            );
-
-            return res.status(500).json({
-                success: false,
-                message:
-                    'Failed to load task.',
-            });
-        }
-    }
-);
-
-
-// ======================================================
-// UPDATE TASK
-// ======================================================
-
-router.put(
-    '/tasks/:id',
-    async (req, res) => {
-        try {
-
-            const {
-                id,
-            } = req.params;
-
-
-            if (!isValidObjectId(id)) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid task ID.',
-                });
-            }
-
-
-            const task =
-                await Task.findById(id);
-
-
-            if (!task) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Task not found.',
-                });
-            }
-
-
-            const updateData =
-                buildTaskUpdate(
-                    req.body
-                );
-
-
-            Object.assign(
-                task,
-                updateData
-            );
-
-
-            await task.save();
-
-
-            const updatedTask =
-                await Task.findById(id)
-                    .populate(
-                        'projectId',
-                        'projectName status'
-                    )
-                    .populate(
-                        'createdBy',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedTo',
-                        'name email role'
-                    );
-
-
-            return res.status(200).json({
-                success: true,
-                message:
-                    'Task updated successfully.',
-                task:
-                    updatedTask,
-                data:
-                    updatedTask,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Admin update task error:',
-                error
-            );
-
-            return res.status(500).json({
-                success: false,
-                message:
-                    'Failed to update task.',
-            });
-        }
-    }
-);
-
-
-// ======================================================
-// DELETE TASK
-// ======================================================
-
-router.delete(
-    '/tasks/:id',
-    async (req, res) => {
-        try {
-
-            const {
-                id,
-            } = req.params;
-
-
-            if (!isValidObjectId(id)) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid task ID.',
-                });
-            }
-
-
-            const task =
-                await Task.findById(id);
-
-
-            if (!task) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Task not found.',
-                });
-            }
-
-
-            await Task.findByIdAndDelete(id);
-
-
-            return res.status(200).json({
-                success: true,
-                message:
-                    'Task deleted successfully.',
-                taskId: id,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Admin delete task error:',
-                error
-            );
-
-            return res.status(500).json({
-                success: false,
-                message:
-                    'Failed to delete task.',
-            });
-        }
-    }
-);
-
-
-// ======================================================
 // DASHBOARD
 // ======================================================
 
@@ -1790,8 +1458,6 @@ router.get(
                 activeUsers,
                 totalProjects,
                 completedProjects,
-                totalTasks,
-                completedTasks,
             ] = await Promise.all([
                 User.countDocuments({}),
 
@@ -1813,12 +1479,6 @@ router.get(
                 Project.countDocuments({
                     status: 'completed',
                 }),
-
-                Task.countDocuments({}),
-
-                Task.countDocuments({
-                    status: 'completed',
-                }),
             ]);
 
 
@@ -1832,9 +1492,6 @@ router.get(
 
                     totalProjects,
                     completedProjects,
-
-                    totalTasks,
-                    completedTasks,
                 },
             });
 

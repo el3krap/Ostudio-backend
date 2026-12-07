@@ -18,7 +18,8 @@ const router = express.Router();
 
 const Project = require('../models/Project');
 const User = require('../models/User');
-const Notification = require('../models/Notification');
+
+const { notifyUsers, getManagerIds } = require('../utils/notify');
 
 const {
     authenticateUser,
@@ -193,43 +194,6 @@ function buildProjectData(body = {}) {
     // ==================================================
 
     return data;
-}
-
-
-/**
- * Notify every active Manager that a project was created by an
- * Account Manager (Managers can see ALL projects).
- * Failure must never undo project creation.
- */
-async function notifyManagers({ project, sender, senderName }) {
-    try {
-        const managers = await User.find({
-            role: 'manager',
-            status: { $in: ACTIVE_STATUSES },
-        }).select('_id');
-
-        if (!managers.length) {
-            return;
-        }
-
-        await Notification.insertMany(
-            managers.map((manager) => ({
-                recipient: manager._id,
-                sender,
-                type: 'project-created',
-                title: 'مشروع جديد من Account Manager',
-                message: `${senderName || 'Account Manager'} أنشأ مشروعًا جديدًا: ${project.projectName}`,
-                project: project._id,
-                link: `/manager/projects/${project._id}`,
-                isRead: false,
-            }))
-        );
-    } catch (error) {
-        console.error(
-            'Account Manager → managers notification error:',
-            error.message
-        );
-    }
 }
 
 
@@ -585,32 +549,37 @@ router.post(
 
             await project.save();
 
-            // Notify ONLY the Coordinator assigned to this project.
+            // Notifications must never undo project creation:
+            // notifyUsers is expected to handle its own errors,
+            // and this try/catch is an extra safety net.
             try {
-                await Notification.create({
-                    recipient: coordinator._id,
+                const managerIds = await getManagerIds(); // مدراء + أدمن
+
+                // المدراء والأدمن
+                await notifyUsers({
+                    recipients: managerIds,
                     sender: req.user.mongoId,
                     type: 'project-created',
-                    title: 'مشروع جديد تم إسناده إليك',
-                    message: `${req.user.name || 'Account Manager'} أنشأ مشروعًا جديدًا وأسنده إليك: ${project.projectName}`,
+                    title: 'مشروع جديد',
+                    message: `${req.user.name || 'Account Manager'} أنشأ مشروع جديد: ${project.projectName}`,
                     project: project._id,
-                    link: `/coordinator/projects/${project._id}`,
-                    isRead: false,
+                });
+
+                // المنسق المسؤول فقط
+                await notifyUsers({
+                    recipients: [coordinator._id],
+                    sender: req.user.mongoId,
+                    type: 'project-assigned',
+                    title: 'تم إسناد مشروع إليك',
+                    message: `${req.user.name || 'Account Manager'} أسند إليك متابعة مشروع "${project.projectName}".`,
+                    project: project._id,
                 });
             } catch (notificationError) {
-                // Notification failure must not undo project creation.
                 console.error(
                     'Account Manager project notification error:',
                     notificationError.message
                 );
             }
-
-            // Managers see every project, so they are notified too.
-            await notifyManagers({
-                project,
-                sender: req.user.mongoId,
-                senderName: req.user.name,
-            });
 
             const populatedProject = await populateProject(
                 Project.findById(project._id)
@@ -702,6 +671,27 @@ router.put(
 
             await project.save();
 
+            // إشعار المنسق والمصممين المعيّنين بتحديث بيانات المشروع
+            try {
+                await notifyUsers({
+                    recipients: [
+                        project.assignedCoordinator,
+                        project.assignedDesigner,
+                        project.assignedPresenter,
+                    ],
+                    sender: req.user.mongoId,
+                    type: 'project-updated',
+                    title: 'تم تحديث مشروع',
+                    message: `${req.user.name} حدّث بيانات مشروع "${project.projectName}".`,
+                    project: project._id,
+                });
+            } catch (notificationError) {
+                console.error(
+                    'Account Manager update notification error:',
+                    notificationError.message
+                );
+            }
+
             const updatedProject = await populateProject(
                 Project.findById(project._id)
             );
@@ -760,8 +750,7 @@ router.delete(
                 });
             }
 
-            // Related tasks/notifications are intentionally not deleted
-            // blindly, to preserve existing project/task data.
+            // Related notifications are intentionally not deleted blindly.
 
             return res.status(200).json({
                 success: true,

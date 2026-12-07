@@ -518,189 +518,27 @@ export async function updatePresentationFile(projectId, fileData) {
 }
 
 /* =========================================================
-   Tasks
-========================================================= */
-
-/**
- * Get tasks assigned to the current Designer.
- * Backend derives the Designer from Firebase authentication.
- */
-export async function getMyTasks() {
-    const response = await designerRequest(
-        '/designer/tasks',
-        { method: 'GET' }
-    );
-
-    return normalizeListResponse(
-        response,
-        ['tasks', 'items', 'results']
-    );
-}
-
-/**
- * Get one assigned task.
- */
-export async function getMyTask(taskId) {
-    requireValue(taskId, 'معرف المهمة غير موجود.');
-
-    const response = await designerRequest(
-        `/designer/tasks/${encodeURIComponent(taskId)}`,
-        { method: 'GET' }
-    );
-
-    return normalizeObjectResponse(response, ['task']);
-}
-
-/**
- * Update a task assigned to the current Designer.
- * The backend must verify that the task is assigned to this Designer.
- */
-export async function updateMyTask(taskId, taskData) {
-    requireValue(taskId, 'معرف المهمة غير موجود.');
-
-    const response = await designerRequest(
-        `/designer/tasks/${encodeURIComponent(taskId)}`,
-        {
-            method: 'PUT',
-            body: JSON.stringify(taskData || {})
-        }
-    );
-
-    return normalizeObjectResponse(response, ['task']);
-}
-
-/**
- * Update task status.
- */
-export async function updateTaskStatus(taskId, status) {
-    requireValue(taskId, 'معرف المهمة غير موجود.');
-    requireValue(status, 'حالة المهمة غير موجودة.');
-
-    const response = await designerRequest(
-        `/designer/tasks/${encodeURIComponent(taskId)}/status`,
-        {
-            method: 'PUT',
-            body: JSON.stringify({ status })
-        }
-    );
-
-    return normalizeObjectResponse(response, ['task']);
-}
-
-/** Mark task as completed. */
-export async function completeTask(taskId) {
-    return updateTaskStatus(taskId, 'completed');
-}
-
-/** Move task back to in-progress. */
-export async function startTask(taskId) {
-    return updateTaskStatus(taskId, 'in-progress');
-}
-
-/** Move task back to pending. */
-export async function resetTask(taskId) {
-    return updateTaskStatus(taskId, 'pending');
-}
-
-/* =========================================================
-   Task Files
-========================================================= */
-
-/**
- * Update task file information.
- *
- * Supported legacy fields:
- * - fileLink
- * - fileName
- */
-export async function updateTaskFile(taskId, fileData) {
-    requireValue(taskId, 'معرف المهمة غير موجود.');
-
-    const response = await designerRequest(
-        `/designer/tasks/${encodeURIComponent(taskId)}/file`,
-        {
-            method: 'PUT',
-            body: JSON.stringify(fileData || {})
-        }
-    );
-
-    return normalizeObjectResponse(response, ['task']);
-}
-
-/* =========================================================
    Dashboard
 ========================================================= */
 
 const COMPLETED_STATUSES = ['completed', 'complete', 'done'];
-const IN_PROGRESS_STATUSES = ['in-progress', 'in_progress', 'progress'];
 
 /**
- * Build Designer dashboard data from assigned projects and tasks.
+ * Build Designer dashboard data from assigned projects.
  */
 export async function getDesignerDashboardData() {
-    const [projects, tasks] = await Promise.all([
-        getMyProjects(),
-        getMyTasks()
-    ]);
+    const projects = await getMyProjects();
+    const list = Array.isArray(projects) ? projects : [];
 
-    const normalizedTasks = Array.isArray(tasks) ? tasks : [];
-    const normalizedProjects = Array.isArray(projects) ? projects : [];
-
-    const completedTasks = normalizedTasks.filter((task) =>
-        COMPLETED_STATUSES.includes(task?.status)
-    ).length;
-
-    const inProgressTasks = normalizedTasks.filter((task) =>
-        IN_PROGRESS_STATUSES.includes(task?.status)
-    ).length;
-
-    const pendingTasks = normalizedTasks.filter(
-        (task) =>
-            ![
-                ...COMPLETED_STATUSES,
-                ...IN_PROGRESS_STATUSES
-            ].includes(task?.status)
-    ).length;
-
-    const completedProjects = normalizedProjects.filter((project) =>
-        COMPLETED_STATUSES.includes(project?.status)
-    ).length;
-
-    const assignedMainProjects = normalizedProjects.filter((project) => {
-        const designer = project?.assignedDesigner;
-
-        if (designer && typeof designer === 'object') {
-            return true;
-        }
-
-        return Boolean(project?.assignedDesignerId);
-    }).length;
-
-    const assignedPresentationProjects = normalizedProjects.filter(
-        (project) => {
-            const presenter = project?.assignedPresenter;
-
-            if (presenter && typeof presenter === 'object') {
-                return true;
-            }
-
-            return Boolean(project?.assignedPresenterId);
-        }
-    ).length;
+    const completedProjects = list.filter((p) => COMPLETED_STATUSES.includes(p?.status)).length;
 
     return {
-        projects: normalizedProjects,
-        tasks: normalizedTasks,
-
+        projects: list,
         stats: {
-            totalProjects: normalizedProjects.length,
+            totalProjects: list.length,
             completedProjects,
-            totalTasks: normalizedTasks.length,
-            completedTasks,
-            inProgressTasks,
-            pendingTasks,
-            assignedMainProjects,
-            assignedPresentationProjects
+            assignedMainProjects: list.filter((p) => p?.assignedDesigner || p?.assignedDesignerId).length,
+            assignedPresentationProjects: list.filter((p) => p?.assignedPresenter || p?.assignedPresenterId).length
         }
     };
 }
@@ -748,15 +586,6 @@ const designerService = {
     getPresentation,
     updatePresentation,
     updatePresentationFile,
-
-    getMyTasks,
-    getMyTask,
-    updateMyTask,
-    updateTaskStatus,
-    completeTask,
-    startTask,
-    resetTask,
-    updateTaskFile,
 
     getDesignerDashboardData,
 

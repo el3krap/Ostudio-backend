@@ -23,10 +23,6 @@ const NOTIFICATION_TYPES = [
     'project-completed',
     'presentation-approved',
 
-    // Tasks
-    'task-assigned',
-    'task-updated',
-
     // Checkpoint review workflow
     'checkpoint-created',
     'checkpoint-submitted',
@@ -127,18 +123,6 @@ const notificationSchema = new mongoose.Schema(
 
 
         // ==================================================
-        // Related Task
-        // ==================================================
-
-        task: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: 'Task',
-            default: null,
-            index: true,
-        },
-
-
-        // ==================================================
         // Frontend Navigation Link
         // ==================================================
         //
@@ -209,13 +193,6 @@ notificationSchema.index({
 // Useful when filtering project notifications.
 notificationSchema.index({
     project: 1,
-    createdAt: -1,
-});
-
-
-// Useful when filtering task notifications.
-notificationSchema.index({
-    task: 1,
     createdAt: -1,
 });
 

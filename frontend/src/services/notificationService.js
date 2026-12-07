@@ -1,3 +1,5 @@
+// frontend/src/services/notificationService.js
+
 import { auth } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 
@@ -331,27 +333,6 @@ export function getNotificationProjectId(notification) {
     );
 }
 
-export function getNotificationTaskId(notification) {
-    if (!notification) return '';
-
-    if (
-        typeof notification.task === 'object' &&
-        notification.task !== null
-    ) {
-        return (
-            notification.task.id ||
-            notification.task._id ||
-            ''
-        );
-    }
-
-    return (
-        notification.taskId ||
-        notification.task ||
-        ''
-    );
-}
-
 export function getNotificationSender(notification) {
     if (!notification) return null;
 
@@ -374,6 +355,10 @@ export function getNotificationType(notification) {
 // ======================================================
 // Notification Title
 // ======================================================
+//
+// يغطي كل الأنواع الموجودة في NOTIFICATION_TYPES
+// (backend/models/Notification.js).
+// ======================================================
 
 export function getNotificationTitle(notification) {
     if (notification?.title) {
@@ -390,12 +375,6 @@ export function getNotificationTitle(notification) {
         case 'presentation-assigned':
             return 'تم تعيين Presentation';
 
-        case 'task-assigned':
-            return 'تم تعيين مهمة';
-
-        case 'task-updated':
-            return 'تم تحديث مهمة';
-
         case 'project-updated':
             return 'تم تحديث مشروع';
 
@@ -407,6 +386,33 @@ export function getNotificationTitle(notification) {
 
         case 'account-approved':
             return 'تم قبول الحساب';
+
+        case 'checkpoint-created':
+            return 'تمت إضافة Checkpoint';
+
+        case 'checkpoint-file-submitted':
+        case 'checkpoint-submitted':
+            return 'تم رفع تصميم Checkpoint';
+
+        case 'checkpoint-approved':
+            return 'تم اعتماد Checkpoint';
+
+        case 'checkpoint-revision-requested':
+        case 'revision-requested':
+            return 'مطلوب تعديل Checkpoint';
+
+        case 'checkpoints-completed':
+            return 'اكتملت كل الـ Checkpoints';
+
+        case 'render-unlocked':
+        case 'rendering-unlocked':
+            return 'ابدأ مرحلة الـ Render';
+
+        case 'render-uploaded':
+            return 'تم رفع ملف الـ Render';
+
+        case 'presentation-uploaded':
+            return 'تم رفع الـ Presentation';
 
         default:
             return 'إشعار جديد';
@@ -432,8 +438,6 @@ export function getNotificationLink(notification) {
 
     const role = getStoredRole();
     const projectId = getNotificationProjectId(notification);
-    const taskId = getNotificationTaskId(notification);
-    const type = getNotificationType(notification);
 
     const projectRoutes = {
         admin: '/admin/projects',
@@ -442,21 +446,6 @@ export function getNotificationLink(notification) {
         coordinator: '/coordinator/projects',
         designer: '/designer/projects'
     };
-
-    const taskRoutes = {
-        admin: '/admin/tasks',
-        manager: '/manager/tasks',
-        coordinator: '/coordinator/tasks',
-        designer: '/designer/tasks'
-    };
-
-    if (taskId && ['task-assigned', 'task-updated'].includes(type)) {
-        const baseRoute = taskRoutes[role];
-
-        return baseRoute
-            ? `${baseRoute}/${taskId}`
-            : '';
-    }
 
     if (projectId) {
         const baseRoute = projectRoutes[role];
@@ -484,12 +473,6 @@ export function getNotificationIcon(notification) {
         case 'presentation-assigned':
             return '🖥️';
 
-        case 'task-assigned':
-            return '📋';
-
-        case 'task-updated':
-            return '✏️';
-
         case 'project-updated':
             return '🔄';
 
@@ -501,6 +484,33 @@ export function getNotificationIcon(notification) {
 
         case 'account-approved':
             return '🎉';
+
+        case 'checkpoint-created':
+            return '📋';
+
+        case 'checkpoint-file-submitted':
+        case 'checkpoint-submitted':
+            return '🖼️';
+
+        case 'checkpoint-approved':
+            return '✅';
+
+        case 'checkpoint-revision-requested':
+        case 'revision-requested':
+            return '✏️';
+
+        case 'checkpoints-completed':
+            return '🏁';
+
+        case 'render-unlocked':
+        case 'rendering-unlocked':
+            return '🎬';
+
+        case 'render-uploaded':
+            return '📤';
+
+        case 'presentation-uploaded':
+            return '🖥️';
 
         default:
             return '🔔';
@@ -584,7 +594,6 @@ const notificationService = {
 
     getNotificationId,
     getNotificationProjectId,
-    getNotificationTaskId,
     getNotificationSender,
 
     getNotificationType,
