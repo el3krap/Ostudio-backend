@@ -146,6 +146,20 @@ async function requestUploadSignature() {
     return data;
 }
 
+// الحد الأقصى لحجم الملف في خطة Cloudinary الحالية (10MB).
+// لو رقّيت الخطة، غيّر الرقمين دول.
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_UPLOAD_LABEL = '10MB';
+
+function buildTooLargeMessage(sizeBytes) {
+    const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(1);
+
+    return (
+        `حجم الملف (${sizeMb}MB) أكبر من الحد المسموح (${MAX_UPLOAD_LABEL}). ` +
+        'ارفع الملف على Google Drive أو WeTransfer والصق رابطه في خانة "أو رابط ملف".'
+    );
+}
+
 /**
  * Cloudinary بيرجع الأخطاء دي لما يحاول يقرأ الملف كصورة ويفشل
  * (صورة تالفة، أو صيغة مش مدعومة زي PSD / AI / HEIC...).
@@ -178,6 +192,11 @@ export async function uploadDesignerFile(file, onProgress = () => {}) {
 
     if (file.size === 0) {
         throw new Error('الملف فارغ (حجمه صفر). اختار ملفًا آخر.');
+    }
+
+    // نرفض الملف الكبير قبل ما نضيع وقت ورفع بدون فايدة.
+    if (file.size > MAX_UPLOAD_BYTES) {
+        throw new Error(buildTooLargeMessage(file.size));
     }
 
     const signed = await requestUploadSignature();
@@ -241,13 +260,17 @@ export async function uploadDesignerFile(file, onProgress = () => {}) {
                     return;
                 }
 
+                const cloudinaryMessage = data?.error?.message || '';
+
                 const error = new Error(
-                    data?.error?.message ||
-                    `فشل رفع الملف (HTTP ${xhr.status}).`
+                    /file size too large/i.test(cloudinaryMessage)
+                        ? buildTooLargeMessage(file.size)
+                        : cloudinaryMessage ||
+                          `فشل رفع الملف (HTTP ${xhr.status}).`
                 );
 
                 error.status = xhr.status;
-                error.cloudinaryMessage = data?.error?.message || '';
+                error.cloudinaryMessage = cloudinaryMessage;
 
                 reject(error);
             };

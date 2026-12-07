@@ -28,6 +28,7 @@ import {
     getPresentation,
     updatePresentation,
     uploadDesignerFile,
+    MAX_UPLOAD_LABEL,
 } from '../../services/designerService';
 
 
@@ -300,6 +301,10 @@ function FilePicker({
                 }
                 disabled={busy}
             />
+
+            <small className="file-limit-hint">
+                الحد الأقصى {MAX_UPLOAD_LABEL}، وللملفات الأكبر استخدم خانة "أو رابط ملف".
+            </small>
 
             {file && (
                 <small className="selected-file">
@@ -2430,6 +2435,8 @@ export default function DesignerProjectDetails() {
                 .file-picker input[type="file"] { padding: 9px; cursor: pointer; }
 
                 .selected-file { color: #64748b; font-size: 10px; overflow-wrap: anywhere; }
+
+                .file-limit-hint { color: #94a3b8; font-size: 10px; line-height: 1.6; }
 
                 .upload-progress > div {
                     display: flex;
