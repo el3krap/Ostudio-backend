@@ -147,9 +147,25 @@ async function requestUploadSignature() {
 }
 
 /**
+ * Cloudinary بيرجع الأخطاء دي لما يحاول يقرأ الملف كصورة ويفشل
+ * (صورة تالفة، أو صيغة مش مدعومة زي PSD / AI / HEIC...).
+ */
+function isInvalidImageError(status, message) {
+    return (
+        status === 400 &&
+        /invalid image|failed to ping|corrupt|unsupported|not a valid|invalid file/i.test(
+            String(message || '')
+        )
+    );
+}
+
+/**
  * Upload ANY file type.
  *
- * Returns: { url, fileName, mimeType, size, publicId }
+ * 1) نجرب الرفع بـ auto (الصور تتعامل كصور، وباقي الأنواع raw).
+ * 2) لو Cloudinary رفض الملف كصورة، نعيد رفعه كـ raw عشان أي ملف يتقبل.
+ *
+ * Returns: { url, fileName, mimeType, size, publicId, resourceType }
  */
 export async function uploadDesignerFile(file, onProgress = () => {}) {
     if (
@@ -158,6 +174,10 @@ export async function uploadDesignerFile(file, onProgress = () => {}) {
         typeof file.name !== 'string'
     ) {
         throw new Error('اختار ملفًا صالحًا قبل الرفع.');
+    }
+
+    if (file.size === 0) {
+        throw new Error('الملف فارغ (حجمه صفر). اختار ملفًا آخر.');
     }
 
     const signed = await requestUploadSignature();
@@ -170,65 +190,92 @@ export async function uploadDesignerFile(file, onProgress = () => {}) {
     formData.append('signature', signed.signature);
     formData.append('folder', signed.folder);
 
-    const uploadUrl =
-        `https://api.cloudinary.com/v1_1/${signed.cloudName}/auto/upload`;
+    // التوقيع بيشمل timestamp و folder فقط، فبيصلح لأي resource_type.
+    const sendFile = (resourceType) =>
+        new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
 
-    const result = await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-
-        xhr.open('POST', uploadUrl);
-
-        xhr.upload.onprogress = (event) => {
-            if (event.lengthComputable && event.total > 0) {
-                onProgress(
-                    Math.min(
-                        99,
-                        Math.round((event.loaded / event.total) * 100)
-                    )
-                );
-            }
-        };
-
-        xhr.onerror = () => {
-            reject(
-                new Error('تعذر الاتصال بخدمة التخزين أثناء رفع الملف.')
+            xhr.open(
+                'POST',
+                `https://api.cloudinary.com/v1_1/${signed.cloudName}/${resourceType}/upload`
             );
-        };
 
-        xhr.ontimeout = () => {
-            reject(new Error('انتهت مهلة رفع الملف. حاول مرة أخرى.'));
-        };
+            xhr.upload.onprogress = (event) => {
+                if (event.lengthComputable && event.total > 0) {
+                    onProgress(
+                        Math.min(
+                            99,
+                            Math.round((event.loaded / event.total) * 100)
+                        )
+                    );
+                }
+            };
 
-        xhr.onload = () => {
-            let data = null;
+            xhr.onerror = () => {
+                reject(
+                    new Error('تعذر الاتصال بخدمة التخزين أثناء رفع الملف.')
+                );
+            };
 
-            try {
-                data = xhr.responseText
-                    ? JSON.parse(xhr.responseText)
-                    : null;
-            } catch {
-                data = null;
-            }
+            xhr.ontimeout = () => {
+                reject(new Error('انتهت مهلة رفع الملف. حاول مرة أخرى.'));
+            };
 
-            if (
-                xhr.status >= 200 &&
-                xhr.status < 300 &&
-                data?.secure_url
-            ) {
-                resolve(data);
-                return;
-            }
+            xhr.onload = () => {
+                let data = null;
 
-            reject(
-                new Error(
+                try {
+                    data = xhr.responseText
+                        ? JSON.parse(xhr.responseText)
+                        : null;
+                } catch {
+                    data = null;
+                }
+
+                if (
+                    xhr.status >= 200 &&
+                    xhr.status < 300 &&
+                    data?.secure_url
+                ) {
+                    resolve(data);
+                    return;
+                }
+
+                const error = new Error(
                     data?.error?.message ||
                     `فشل رفع الملف (HTTP ${xhr.status}).`
-                )
-            );
-        };
+                );
 
-        xhr.send(formData);
-    });
+                error.status = xhr.status;
+                error.cloudinaryMessage = data?.error?.message || '';
+
+                reject(error);
+            };
+
+            xhr.send(formData);
+        });
+
+    let result;
+
+    try {
+        result = await sendFile('auto');
+    } catch (error) {
+        if (
+            !isInvalidImageError(error?.status, error?.cloudinaryMessage)
+        ) {
+            throw error;
+        }
+
+        console.warn(
+            'Cloudinary رفض الملف كصورة، سيتم رفعه كملف عادي (raw):',
+            file.name,
+            error.cloudinaryMessage
+        );
+
+        onProgress(0);
+
+        result = await sendFile('raw');
+    }
 
     onProgress(100);
 
@@ -237,7 +284,8 @@ export async function uploadDesignerFile(file, onProgress = () => {}) {
         fileName: file.name,
         mimeType: file.type || 'application/octet-stream',
         size: result.bytes || file.size,
-        publicId: result.public_id
+        publicId: result.public_id,
+        resourceType: result.resource_type || ''
     };
 }
 
