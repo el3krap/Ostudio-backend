@@ -884,7 +884,7 @@ const AdminUsers = () => {
                         >
                             {refreshing
                                 ? 'جاري التحديث...'
-                                : '↻ تحديث'}
+                                : 'تحديث'}
                         </button>
 
                     </div>
@@ -1522,7 +1522,7 @@ const AdminUsers = () => {
 
                     <div className="delete-modal">
 
-                        <div className="delete-icon">🗑️</div>
+                        <div className="delete-icon">Done️</div>
 
                         <h2>هل تريد حذف الحساب نهائيا؟</h2>
 
@@ -1664,7 +1664,7 @@ const AdminUsers = () => {
 
                     <div className="delete-modal">
 
-                        <div className="delete-icon">🗑️</div>
+                        <div className="delete-icon">Done️</div>
 
                         <h2>
                             هل تريد حذف{' '}

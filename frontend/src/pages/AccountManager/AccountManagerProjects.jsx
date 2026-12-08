@@ -235,7 +235,7 @@ const AccountManagerProjects = () => {
                     <div className="stat-item">
                         <div className="stat-icon">🔄</div>
                         <div>
-                            <span>قيد التنفيذ</span>
+                            <span>جاري التجهيز</span>
                             <strong>{activeProjects}</strong>
                         </div>
                     </div>
@@ -295,7 +295,7 @@ const AccountManagerProjects = () => {
                             }
                             onClick={() => setStatusFilter('in-progress')}
                         >
-                            قيد التنفيذ
+                            جاري التجهيز
                         </button>
 
                         <button
@@ -315,7 +315,7 @@ const AccountManagerProjects = () => {
                         className="refresh-button"
                         onClick={loadProjects}
                     >
-                        ↻ تحديث
+                        تحديث
                     </button>
 
                 </section>
@@ -456,7 +456,7 @@ const AccountManagerProjects = () => {
                                                 <span>Designer</span>
                                                 <strong>
                                                     {getDesignerName(project) ||
-                                                        'غير معين'}
+                                                        'Not Found'}
                                                 </strong>
                                             </div>
 
@@ -464,7 +464,7 @@ const AccountManagerProjects = () => {
                                                 <span>Presentation</span>
                                                 <strong>
                                                     {getPresenterName(project) ||
-                                                        'غير معين'}
+                                                        'Not Found'}
                                                 </strong>
                                             </div>
 

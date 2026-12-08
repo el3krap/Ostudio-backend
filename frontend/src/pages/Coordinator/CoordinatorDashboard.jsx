@@ -139,7 +139,7 @@ function normalizeStatus(status) {
 function getStatusLabel(status) {
     return normalizeStatus(status) === 'completed'
         ? 'مكتمل'
-        : 'قيد التنفيذ';
+        : 'جاري التجهيز';
 }
 
 function formatDate(date) {
@@ -684,7 +684,7 @@ export default function CoordinatorDashboard() {
                         >
                             {refreshing
                                 ? '⟳ جاري التحديث'
-                                : '↻ تحديث'}
+                                : 'تحديث'}
                         </button>
 
                     </div>
@@ -726,7 +726,7 @@ export default function CoordinatorDashboard() {
                     <div className="stat-card">
                         <div className="stat-icon progress">🔄</div>
                         <div>
-                            <span>قيد التنفيذ</span>
+                            <span>جاري التجهيز</span>
                             <strong>{stats.inProgress}</strong>
                         </div>
                     </div>
@@ -797,7 +797,7 @@ export default function CoordinatorDashboard() {
                             onChange={event => setStatusFilter(event.target.value)}
                         >
                             <option value="all">كل الحالات</option>
-                            <option value="in-progress">قيد التنفيذ</option>
+                            <option value="in-progress">جاري التجهيز</option>
                             <option value="completed">مكتمل</option>
                         </select>
 
@@ -905,7 +905,7 @@ export default function CoordinatorDashboard() {
 
                                             <div className="assignment-row">
 
-                                                <span>🎨 مصمم المشروع</span>
+                                                <span>🎨 Designer</span>
 
                                                 <strong className={designer ? 'assigned' : 'not-assigned'}>
                                                     {designer || 'غير معيّن'}
@@ -915,7 +915,7 @@ export default function CoordinatorDashboard() {
 
                                             <div className="assignment-row">
 
-                                                <span>🖥️ مصمم العرض</span>
+                                                <span>🖥️ Presentation Designer</span>
 
                                                 <strong className={presenter ? 'assigned' : 'not-assigned'}>
                                                     {presenter || 'غير معيّن'}

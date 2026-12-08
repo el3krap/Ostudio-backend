@@ -14,7 +14,7 @@ export function isCompletedStatus(status) {
 export function getStatusLabel(status) {
     if (isCompletedStatus(status)) return 'مكتمل';
     if (status === 'pending') return 'معلق';
-    return 'قيد التنفيذ';
+    return 'جاري التجهيز';
 }
 
 /** Returns: 'completed' | 'pending' | 'in-progress' */

@@ -136,7 +136,7 @@ const AdminProjects = () => {
                 return 'مكتمل';
 
             case 'in-progress':
-                return 'قيد التنفيذ';
+                return 'جاري التجهيز';
 
             default:
                 return status || 'غير محدد';
@@ -157,7 +157,7 @@ const AdminProjects = () => {
 
     const getUserName = (userData) => {
         if (!userData) {
-            return 'غير معين';
+            return 'Not Found';
         }
 
         if (typeof userData === 'string') {
@@ -168,7 +168,7 @@ const AdminProjects = () => {
             userData.name ||
             userData.displayName ||
             userData.email ||
-            'غير معين'
+            'Not Found'
         );
     };
 
@@ -648,7 +648,7 @@ const AdminProjects = () => {
                         >
                             {refreshing
                                 ? 'جاري التحديث...'
-                                : '↻ تحديث'}
+                                : 'تحديث'}
                         </button>
 
                     </div>
@@ -714,7 +714,7 @@ const AdminProjects = () => {
 
                         <div>
                             <span>
-                                قيد التنفيذ
+                                جاري التجهيز
                             </span>
 
                             <strong>
@@ -809,7 +809,7 @@ const AdminProjects = () => {
                                 )
                             }
                         >
-                            قيد التنفيذ
+                            جاري التجهيز
                         </button>
 
                         <button
@@ -991,12 +991,12 @@ const AdminProjects = () => {
                                                     <strong>
                                                         {getUserName(
                                                             project?.assignedDesigner
-                                                        ) !== 'غير معين'
+                                                        ) !== 'Not Found'
                                                             ? getUserName(
                                                                 project?.assignedDesigner
                                                             )
                                                             : project?.assignedDesignerName ||
-                                                              'غير معين'}
+                                                              'Not Found'}
                                                     </strong>
                                                 </div>
 
@@ -1008,12 +1008,12 @@ const AdminProjects = () => {
                                                     <strong>
                                                         {getUserName(
                                                             project?.assignedPresenter
-                                                        ) !== 'غير معين'
+                                                        ) !== 'Not Found'
                                                             ? getUserName(
                                                                 project?.assignedPresenter
                                                             )
                                                             : project?.assignedPresenterName ||
-                                                              'غير معين'}
+                                                              'Not Found'}
                                                     </strong>
                                                 </div>
 
@@ -1025,11 +1025,11 @@ const AdminProjects = () => {
                                                     <strong>
                                                         {getUserName(
                                                             project?.assignedCoordinator
-                                                        ) !== 'غير معين'
+                                                        ) !== 'Not Found'
                                                             ? getUserName(
                                                                 project?.assignedCoordinator
                                                             )
-                                                            : 'غير معين'}
+                                                            : 'Not Found'}
                                                     </strong>
                                                 </div>
 
@@ -1164,7 +1164,7 @@ const AdminProjects = () => {
                                         }
                                     >
                                         <option value="in-progress">
-                                            قيد التنفيذ
+                                            جاري التجهيز
                                         </option>
 
                                         <option value="completed">

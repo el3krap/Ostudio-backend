@@ -395,7 +395,7 @@ const AccountManagerDashboard = () => {
                     <div className="stat-card">
                         <div className="stat-icon">🔄</div>
                         <div>
-                            <span>قيد التنفيذ</span>
+                            <span>جاري التجهيز</span>
                             <strong>{statistics.inProgress}</strong>
                         </div>
                     </div>

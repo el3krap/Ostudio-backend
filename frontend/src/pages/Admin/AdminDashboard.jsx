@@ -352,7 +352,7 @@ const AdminDashboard = () => {
         }
 
         if (isInProgressStatus(status)) {
-            return 'قيد التنفيذ';
+            return 'جاري التجهيز';
         }
 
         if (status === 'pending') {
@@ -438,7 +438,7 @@ const AdminDashboard = () => {
                         >
                             {refreshing
                                 ? 'جاري التحديث...'
-                                : '↻ تحديث'}
+                                : 'تحديث'}
                         </button>
 
                     </div>
@@ -515,7 +515,7 @@ const AdminDashboard = () => {
 
                         <div className="stat-card-top">
                             <span className="stat-icon">🔄</span>
-                            <span className="stat-title">مشاريع قيد التنفيذ</span>
+                            <span className="stat-title">مشاريع جاري التجهيز</span>
                         </div>
 
                         <strong>{stats.inProgressProjects}</strong>
@@ -682,7 +682,7 @@ const AdminDashboard = () => {
                             }
                         >
                             <option value="all">كل الحالات</option>
-                            <option value="in-progress">قيد التنفيذ</option>
+                            <option value="in-progress">جاري التجهيز</option>
                             <option value="pending">معلقة</option>
                             <option value="completed">مكتملة</option>
                         </select>

@@ -527,12 +527,12 @@ export default function CoordinatorAssignments() {
                 await loadProject();
 
                 setSuccess(
-                    'تم تعيين مصمم المشروع بنجاح، وسيتم إشعاره.'
+                    'تم تعيين Designer بنجاح، وسيتم إشعاره.'
                 );
             } catch (err) {
                 setError(
                     err?.message ||
-                    'تعذر تعيين مصمم المشروع.'
+                    'تعذر تعيين Designer.'
                 );
             } finally {
                 setActionLoading(
@@ -566,12 +566,12 @@ export default function CoordinatorAssignments() {
                 );
 
                 setSuccess(
-                    'تم إزالة مصمم المشروع.'
+                    'تم إزالة Designer.'
                 );
             } catch (err) {
                 setError(
                     err?.message ||
-                    'تعذر إزالة مصمم المشروع.'
+                    'تعذر إزالة Designer.'
                 );
             } finally {
                 setActionLoading(
@@ -588,7 +588,7 @@ export default function CoordinatorAssignments() {
         async () => {
             if (!selectedPresenter) {
                 setError(
-                    'اختار مصمم العرض التقديمي أولًا.'
+                    'اختار Presentation Designer التقديمي أولًا.'
                 );
 
                 return;
@@ -610,12 +610,12 @@ export default function CoordinatorAssignments() {
                 await loadProject();
 
                 setSuccess(
-                    'تم تعيين مصمم العرض التقديمي بنجاح، وسيتم إشعاره.'
+                    'تم تعيين Presentation Designer التقديمي بنجاح، وسيتم إشعاره.'
                 );
             } catch (err) {
                 setError(
                     err?.message ||
-                    'تعذر تعيين مصمم العرض التقديمي.'
+                    'تعذر تعيين Presentation Designer التقديمي.'
                 );
             } finally {
                 setActionLoading(
@@ -649,12 +649,12 @@ export default function CoordinatorAssignments() {
                 );
 
                 setSuccess(
-                    'تم إزالة مصمم العرض التقديمي.'
+                    'تم إزالة Presentation Designer التقديمي.'
                 );
             } catch (err) {
                 setError(
                     err?.message ||
-                    'تعذر إزالة مصمم العرض التقديمي.'
+                    'تعذر إزالة Presentation Designer التقديمي.'
                 );
             } finally {
                 setActionLoading(
@@ -847,7 +847,7 @@ export default function CoordinatorAssignments() {
                                 project?.status ===
                                 'completed'
                                     ? 'مكتمل'
-                                    : 'قيد التنفيذ'
+                                    : 'جاري التجهيز'
                             }
                         </span>
                     </div>
@@ -874,7 +874,7 @@ export default function CoordinatorAssignments() {
 
                             <div>
                                 <h2>
-                                    مصمم المشروع
+                                    Designer
                                 </h2>
 
                                 <p>
@@ -913,7 +913,7 @@ export default function CoordinatorAssignments() {
                                         </strong>
 
                                         <span>
-                                            مصمم المشروع
+                                            Designer
                                         </span>
 
                                     </div>
@@ -1062,7 +1062,7 @@ export default function CoordinatorAssignments() {
 
                             <div>
                                 <h2>
-                                    مصمم العرض التقديمي
+                                    Presentation Designer التقديمي
                                 </h2>
 
                                 <p>
@@ -1096,7 +1096,7 @@ export default function CoordinatorAssignments() {
                                         <strong>
                                             {
                                                 assignedPresenterName ||
-                                                'مصمم العرض'
+                                                'Presentation Designer'
                                             }
                                         </strong>
 
@@ -1138,8 +1138,8 @@ export default function CoordinatorAssignments() {
 
                             <label>
                                 {assignedPresenterId
-                                    ? 'تغيير مصمم العرض'
-                                    : 'اختيار مصمم العرض'}
+                                    ? 'تغيير Presentation Designer'
+                                    : 'اختيار Presentation Designer'}
                             </label>
 
                             <select
@@ -1211,8 +1211,8 @@ export default function CoordinatorAssignments() {
                                 {actionLoading
                                     ? 'جاري التنفيذ...'
                                     : assignedPresenterId
-                                      ? 'تحديث مصمم العرض'
-                                      : 'تعيين مصمم العرض'}
+                                      ? 'تحديث Presentation Designer'
+                                      : 'تعيين Presentation Designer'}
                             </button>
 
                             {assignedPresenterId && (
@@ -1254,7 +1254,7 @@ export default function CoordinatorAssignments() {
                         </h3>
 
                         <p>
-                            مصمم المشروع ومصمم العرض
+                            Designer وPresentation Designer
                             التقديمي مستقلان عن بعضهما.
                             يمكنك تعيين شخص مختلف لكل مهمة،
                             وسيتم إرسال إشعار للمستخدم عند
@@ -1280,7 +1280,7 @@ export default function CoordinatorAssignments() {
                         </div>
 
                         <h2>
-                            إزالة مصمم المشروع؟
+                            إزالة Designer؟
                         </h2>
 
                         <p>
@@ -1341,7 +1341,7 @@ export default function CoordinatorAssignments() {
                         </div>
 
                         <h2>
-                            إزالة مصمم العرض؟
+                            إزالة Presentation Designer؟
                         </h2>
 
                         <p>

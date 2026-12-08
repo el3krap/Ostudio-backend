@@ -111,7 +111,7 @@ function getStatusLabel(status) {
         case 'in-progress':
         case 'in_progress':
         case 'progress':
-            return 'قيد التنفيذ';
+            return 'جاري التجهيز';
 
         case 'pending':
             return 'معلق';
@@ -531,7 +531,7 @@ export default function ManagerDashboard() {
                             className="refresh-button"
                             onClick={loadData}
                         >
-                            ↻ تحديث
+                            تحديث
                         </button>
 
                         <button
@@ -591,7 +591,7 @@ export default function ManagerDashboard() {
                     <div className="stat-card">
                         <div className="stat-icon">🔄</div>
                         <div>
-                            <span>قيد التنفيذ</span>
+                            <span>جاري التجهيز</span>
                             <strong>
                                 {remoteStats.inProgressProjects ??
                                     remoteStats.inProgress ??
@@ -625,16 +625,6 @@ export default function ManagerDashboard() {
                         </div>
                     </div>
 
-                    <div className="stat-card">
-                        <div className="stat-icon">📅</div>
-                        <div>
-                            <span>لها Deadline</span>
-                            <strong>
-                                {remoteStats.projectsWithDeadline ??
-                                    statistics.withDeadline}
-                            </strong>
-                        </div>
-                    </div>
 
                     <div className="stat-card">
                         <div className="stat-icon">⚠️</div>
@@ -661,7 +651,7 @@ export default function ManagerDashboard() {
                         <span>📁</span>
                         <div>
                             <strong>كل المشاريع</strong>
-                            <small>عرض وإدارة جميع المشاريع</small>
+                            <small></small>
                         </div>
                         <b>←</b>
                     </button>
@@ -673,7 +663,7 @@ export default function ManagerDashboard() {
                         <span>🎨</span>
                         <div>
                             <strong>التعيينات</strong>
-                            <small>تعيين Designer للمشاريع والعروض</small>
+                            <small></small>
                         </div>
                         <b>←</b>
                     </button>
@@ -689,7 +679,7 @@ export default function ManagerDashboard() {
 
                         <div>
                             <h2>أحدث المشاريع</h2>
-                            <p>جميع المشاريع التي يمكنك إدارتها.</p>
+                            <p></p>
                         </div>
 
                         <button
@@ -737,7 +727,7 @@ export default function ManagerDashboard() {
                             }
                         >
                             <option value="all">كل الحالات</option>
-                            <option value="in-progress">قيد التنفيذ</option>
+                            <option value="in-progress">جاري التجهيز</option>
                             <option value="pending">معلقة</option>
                             <option value="completed">مكتملة</option>
                         </select>

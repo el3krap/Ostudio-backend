@@ -49,7 +49,7 @@ function getId(item) {
 }
 
 function getUserName(user) {
-    if (!user) return 'غير معين';
+    if (!user) return 'Not Found';
 
     return user.name || user.displayName || user.email || 'مستخدم';
 }
@@ -90,7 +90,7 @@ function getStatusLabel(status) {
     if (normalized === 'completed') return '✓ مكتمل';
     if (normalized === 'pending') return '⏳ معلق';
 
-    return 'قيد التنفيذ';
+    return 'جاري التجهيز';
 }
 
 function isUrl(value) {
@@ -145,7 +145,7 @@ function getDesignerName(project) {
         project?.assignedDesigner?.displayName ||
         project?.assignedDesignerName ||
         project?.assignedDesigner?.email ||
-        'غير معين'
+        'Not Found'
     );
 }
 
@@ -155,7 +155,7 @@ function getPresenterName(project) {
         project?.assignedPresenter?.displayName ||
         project?.assignedPresenterName ||
         project?.assignedPresenter?.email ||
-        'غير معين'
+        'Not Found'
     );
 }
 
@@ -198,7 +198,7 @@ function getCheckpointState(checkpoint) {
 }
 
 const CHECKPOINT_STATE_LABELS = {
-    approved: 'معتمدة ✓',
+    approved: 'Done ✓',
     revision: 'تعديل مطلوب',
     review: 'بانتظار مراجعتك',
     waiting: 'بانتظار المصمم'
@@ -480,7 +480,7 @@ export default function ManagerProjectDetails() {
             setSuccess(
                 status === 'completed'
                     ? 'تم تحديد المشروع كمكتمل.'
-                    : 'تم إعادة المشروع إلى حالة قيد التنفيذ.'
+                    : 'تم إعادة المشروع إلى حالة جاري التجهيز.'
             );
 
             await loadProject(false);
@@ -950,7 +950,7 @@ export default function ManagerProjectDetails() {
                             className="delete-button"
                             onClick={() => setShowDeleteModal(true)}
                         >
-                            🗑 حذف المشروع
+                            Done حذف المشروع
                         </button>
 
                     </div>
@@ -1082,19 +1082,19 @@ export default function ManagerProjectDetails() {
                                 </div>
 
                                 <div className="form-group full-width">
-                                    <label>ملاحظات الـ Manager</label>
+                                    <label>Manager's Notes</label>
                                     <textarea
                                         name="managerNotes"
                                         value={form.managerNotes}
                                         onChange={handleChange}
                                         rows="4"
-                                        placeholder="ملاحظات الـ Manager..."
+                                        placeholder="Manager's Notes..."
                                         disabled={saving}
                                     />
                                 </div>
 
                                 <div className="form-group full-width">
-                                    <label>ملاحظات الـ Coordinator</label>
+                                    <label>Coordinator's Notes</label>
                                     <textarea
                                         name="coordinatorNotes"
                                         value={form.coordinatorNotes}
@@ -1244,12 +1244,12 @@ export default function ManagerProjectDetails() {
                                 </div>
 
                                 <div className="info-item full">
-                                    <span>ملاحظات الـ Manager</span>
+                                    <span>Manager's Notes</span>
                                     <p>{project.managerNotes || 'لا توجد ملاحظات.'}</p>
                                 </div>
 
                                 <div className="info-item full">
-                                    <span>ملاحظات الـ Coordinator</span>
+                                    <span>Coordinator's Notes</span>
                                     <p>{project.coordinatorNotes || 'لا توجد ملاحظات.'}</p>
                                 </div>
 
@@ -1304,7 +1304,7 @@ export default function ManagerProjectDetails() {
                                         onClick={() => handleStatusChange('in-progress')}
                                         disabled={saving}
                                     >
-                                        {saving ? 'جاري التحديث...' : '↻ إعادة فتح المشروع'}
+                                        {saving ? 'جاري التحديث...' : 'إعادة فتح المشروع'}
                                     </button>
                                 )}
 
@@ -1324,7 +1324,7 @@ export default function ManagerProjectDetails() {
                                 <div className="person-icon designer">🎨</div>
 
                                 <div className="person-info">
-                                    <span>مصمم المشروع</span>
+                                    <span>Designer</span>
                                     <strong>{getDesignerName(project)}</strong>
                                 </div>
                             </div>
@@ -1356,7 +1356,7 @@ export default function ManagerProjectDetails() {
                                 <div className="person-icon presenter">🖥️</div>
 
                                 <div className="person-info">
-                                    <span>مصمم العرض</span>
+                                    <span>Presentation Designer</span>
                                     <strong>{getPresenterName(project)}</strong>
                                 </div>
                             </div>
@@ -1401,7 +1401,7 @@ export default function ManagerProjectDetails() {
                         <div>
                             <h2>Checkpoints</h2>
                             <p>
-                                أضف مراحل العمل، راجع تصميم المصمم، ثم اعتمده أو اطلب تعديلًا.
+                                
                             </p>
                         </div>
 
@@ -1645,7 +1645,7 @@ export default function ManagerProjectDetails() {
                                 {!renderStarted && (
                                     <small>
                                         {approvedCount === checkpoints.length
-                                            ? 'كل الـ Checkpoints معتمدة. ابدأ الـ Render ليظهر للمصمم.'
+                                            ? ''
                                             : ''}
                                     </small>
                                 )}
@@ -1718,7 +1718,7 @@ export default function ManagerProjectDetails() {
                                     <div className="file-empty">
                                         {renderStarted
                                             ? 'تم بدء الـ Render. في انتظار رفع المصمم للملف.'
-                                            : 'لم يبدأ الـ Render بعد. اضغط Start Render بعد اعتماد الـ Checkpoints.'}
+                                            : 'Not Found'}
                                     </div>
                                 )}
 
@@ -1734,7 +1734,7 @@ export default function ManagerProjectDetails() {
                                 <div className="file-icon presentation-file">🖥️</div>
                                 <div>
                                     <span>Presentation</span>
-                                    <strong>ملف العرض التقديمي</strong>
+                                    <strong>Presentation File</strong>
                                 </div>
                                 <em className={`file-status ${project.isPresentationApproved ? 'ok' : ''}`}>
                                     {project.isPresentationApproved ? '✓ معتمد' : 'غير معتمد'}
@@ -1773,7 +1773,7 @@ export default function ManagerProjectDetails() {
                                     </>
                                 ) : (
                                     <div className="file-empty">
-                                        في انتظار رفع مصمم العرض التقديمي للملف.
+                                        Not Found
                                     </div>
                                 )}
 
@@ -1961,7 +1961,7 @@ export default function ManagerProjectDetails() {
                         onMouseDown={(event) => event.stopPropagation()}
                     >
 
-                        <div className="delete-icon">🗑</div>
+                        <div className="delete-icon">Done</div>
 
                         <h2>حذف المشروع؟</h2>
 

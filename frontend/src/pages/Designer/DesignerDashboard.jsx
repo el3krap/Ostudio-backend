@@ -58,7 +58,7 @@ function getStatusLabel(status) {
         case 'in-progress':
         case 'in_progress':
         case 'progress':
-            return 'قيد التنفيذ';
+            return 'جاري التجهيز';
 
         case 'pending':
             return 'معلقة';
@@ -119,13 +119,13 @@ function getAssignmentType(project) {
 function getAssignmentLabel(project) {
     switch (getAssignmentType(project)) {
         case 'main':
-            return 'مصمم المشروع';
+            return 'Designer';
 
         case 'presentation':
-            return 'مصمم العرض';
+            return 'Presentation Designer';
 
         case 'main-and-presentation':
-            return 'مصمم المشروع والعرض';
+            return 'Designer والعرض';
 
         default:
             return 'مشروع متعيّن';
@@ -340,7 +340,7 @@ export default function DesignerDashboard() {
                         className="refresh-btn"
                         onClick={loadDashboard}
                     >
-                        ↻ تحديث البيانات
+                        تحديث البيانات
                     </button>
                 </div>
 

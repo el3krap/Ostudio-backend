@@ -955,7 +955,7 @@ export async function assignPresenter(
 
         throw new Error(
 
-            'معرف مصمم العرض مطلوب.'
+            'معرف Presentation Designer مطلوب.'
 
         );
 

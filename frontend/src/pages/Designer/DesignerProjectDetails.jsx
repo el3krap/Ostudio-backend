@@ -96,7 +96,7 @@ function getStatusLabel(status) {
     if (normalized === 'completed') return '✓ مكتمل';
     if (normalized === 'pending') return '⏳ معلق';
 
-    return 'قيد التنفيذ';
+    return 'جاري التجهيز';
 }
 
 function isUrl(value) {
@@ -136,10 +136,10 @@ function getBriefInfo(project) {
 
 function getPersonName(value, fallbackName) {
     if (value && typeof value === 'object') {
-        return value.name || value.displayName || value.email || fallbackName || 'غير معين';
+        return value.name || value.displayName || value.email || fallbackName || 'Not Found';
     }
 
-    return fallbackName || 'غير معين';
+    return fallbackName || 'Not Found';
 }
 
 function getCheckpointId(checkpoint) {
@@ -181,7 +181,7 @@ function getCheckpointState(checkpoint) {
 }
 
 const CHECKPOINT_STATE_LABELS = {
-    approved: 'معتمدة ✓',
+    approved: 'Done ✓',
     revision: 'تعديل مطلوب',
     review: 'بانتظار المراجعة',
     waiting: 'بانتظار رفع التصميم'
@@ -271,9 +271,9 @@ function getAssignmentType(project, user) {
 }
 
 function getAssignmentLabel(type) {
-    if (type === 'main') return 'مصمم المشروع';
-    if (type === 'presentation') return 'مصمم العرض';
-    if (type === 'both') return 'مصمم المشروع والعرض';
+    if (type === 'main') return 'Designer';
+    if (type === 'presentation') return 'Presentation Designer';
+    if (type === 'both') return 'Designer والعرض';
 
     return 'مصمم';
 }
@@ -913,7 +913,7 @@ export default function DesignerProjectDetails() {
             setPresentationFile(null);
             setUploadProgress(0);
 
-            setSuccess('تم رفع ملف العرض التقديمي بنجاح.');
+            setSuccess('تم رفع Presentation File بنجاح.');
         } catch (err) {
             console.error('Presentation update error:', err);
 
@@ -1160,12 +1160,12 @@ export default function DesignerProjectDetails() {
                             </div>
 
                             <div className="info-item full">
-                                <span>ملاحظات الـ Manager</span>
+                                <span>Manager's Notes</span>
                                 <p>{project.managerNotes || 'لا توجد ملاحظات.'}</p>
                             </div>
 
                             <div className="info-item full">
-                                <span>ملاحظات الـ Coordinator</span>
+                                <span>Coordinator's Notes</span>
                                 <p>{project.coordinatorNotes || 'لا توجد ملاحظات.'}</p>
                             </div>
 
@@ -1213,7 +1213,7 @@ export default function DesignerProjectDetails() {
                                 <div className="person-icon designer">🎨</div>
 
                                 <div className="person-info">
-                                    <span>مصمم المشروع</span>
+                                    <span>Designer</span>
                                     <strong>{designerName}</strong>
                                 </div>
                             </div>
@@ -1222,7 +1222,7 @@ export default function DesignerProjectDetails() {
                                 <div className="person-icon presenter">🖥️</div>
 
                                 <div className="person-info">
-                                    <span>مصمم العرض</span>
+                                    <span>Presentation Designer</span>
                                     <strong>{presenterName}</strong>
                                 </div>
                             </div>
@@ -1427,7 +1427,7 @@ export default function DesignerProjectDetails() {
                                     {renderUnlocked
                                         ? 'بدأت مرحلة الـ Render ✓'
                                         : allApproved
-                                            ? 'كل الـ Checkpoints معتمدة. بانتظار بدء الـ Render من المدير أو المنسق.'
+                                            ? 'كل الـ Checkpoints Done. بانتظار بدء الـ Render من المدير أو المنسق.'
                                             : 'بعد اعتماد كل الـ Checkpoints يبدأ المدير أو المنسق مرحلة الـ Render.'}
                                 </div>
                             </>
@@ -1554,7 +1554,7 @@ export default function DesignerProjectDetails() {
 
                         <div className="section-title-block">
                             <h2>Presentation</h2>
-                            <p>حمّل ملف الـ Render، ثم ارفع ملف العرض التقديمي وأضف ملاحظاتك.</p>
+                            <p>حمّل ملف الـ Render، ثم ارفع Presentation File وأضف ملاحظاتك.</p>
                         </div>
 
                         <div className="current-file-block first">
@@ -1564,7 +1564,7 @@ export default function DesignerProjectDetails() {
                                 <FileBlock
                                     url={project.renderFileLink}
                                     name={project.renderFileName}
-                                    emptyText="لم يرفع مصمم المشروع ملف الـ Render بعد."
+                                    emptyText="لم يرفع Designer ملف الـ Render بعد."
                                     openText="فتح ملف الـ Render"
                                 />
                             </div>
@@ -1575,7 +1575,7 @@ export default function DesignerProjectDetails() {
                             <div className="form-grid">
 
                                 <div className="form-group full">
-                                    <label htmlFor="presentationFile">ملف العرض التقديمي</label>
+                                    <label htmlFor="presentationFile">Presentation File</label>
 
                                     <FilePicker
                                         id="presentationFile"

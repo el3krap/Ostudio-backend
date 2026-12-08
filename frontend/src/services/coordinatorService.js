@@ -548,7 +548,7 @@ async function assignPresentationDesigner(
 
     if (!designerId) {
         throw new Error(
-            'معرف مصمم العرض التقديمي مطلوب.'
+            'معرف Presentation Designer التقديمي مطلوب.'
         );
     }
 

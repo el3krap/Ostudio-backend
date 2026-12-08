@@ -10,7 +10,6 @@ import React, {
 import { useNavigate } from 'react-router-dom';
 
 import Navbar from '../../components/shared/Navbar';
-import NotificationBell from '../../components/shared/NotificationBell';
 import Loading from '../../components/shared/Loading';
 
 import {
@@ -55,6 +54,15 @@ function getId(item) {
     return item._id || item.id || item.mongoId || '';
 }
 
+function getProjectName(project) {
+    return (
+        project?.projectName ||
+        project?.name ||
+        project?.title ||
+        'مشروع بدون اسم'
+    );
+}
+
 function isUrl(value) {
     return /^https?:\/\//i.test(String(value || '').trim());
 }
@@ -66,10 +74,21 @@ function getProjectDescription(project) {
     return (
         project?.description ||
         project?.managerNotes ||
-        (brief && !isUrl(brief) ? brief : '') ||
         project?.briefName ||
+        (brief && !isUrl(brief) ? brief : '') ||
         'لا يوجد وصف للمشروع.'
     );
+}
+
+// رابط البريف (بيرجع فاضي لو القيمة مش رابط حقيقي).
+function getBriefUrl(project) {
+    const value = String(
+        project?.briefFileUrl ||
+        project?.brief ||
+        ''
+    ).trim();
+
+    return isUrl(value) ? value : '';
 }
 
 function formatDate(value) {
@@ -96,7 +115,7 @@ function isInProgress(status) {
 
 function getStatusLabel(status) {
     if (isCompleted(status)) return 'مكتمل';
-    if (isInProgress(status)) return 'قيد التنفيذ';
+    if (isInProgress(status)) return 'جاري التجهيز';
     if (status === 'pending') return 'معلق';
 
     return status || 'غير محدد';
@@ -108,26 +127,6 @@ function getStatusClass(status) {
     if (status === 'pending') return 'status-pending';
 
     return 'status-default';
-}
-
-function getDesignerName(project) {
-    return (
-        project?.assignedDesigner?.name ||
-        project?.assignedDesigner?.displayName ||
-        project?.assignedDesignerName ||
-        project?.assignedDesigner?.email ||
-        'غير معين'
-    );
-}
-
-function getPresenterName(project) {
-    return (
-        project?.assignedPresenter?.name ||
-        project?.assignedPresenter?.displayName ||
-        project?.assignedPresenterName ||
-        project?.assignedPresenter?.email ||
-        'غير معين'
-    );
 }
 
 function hasDesigner(project) {
@@ -454,8 +453,14 @@ export default function ManagerProjects() {
 
 
     /* =====================================================
-       Logout
+       Navigation / Logout
     ===================================================== */
+
+    const openProject = (projectId) => {
+        if (!projectId) return;
+
+        navigate(`/manager/projects/${projectId}`);
+    };
 
     const handleLogout = async () => {
         try {
@@ -653,25 +658,11 @@ export default function ManagerProjects() {
 
             <main className="projects-container">
 
-                {/* Header */}
+                {/* Header (buttons only, on the right) */}
 
                 <section className="page-header">
 
-                    <div>
-                        <div className="page-kicker">
-                            MANAGER / PROJECTS
-                        </div>
-
-                        <h1>كل المشاريع</h1>
-
-                        <p>
-                            إدارة ومتابعة جميع مشاريع Ostudio من مكان واحد.
-                        </p>
-                    </div>
-
                     <div className="header-actions">
-
-                        <NotificationBell user={user} />
 
                         <button
                             type="button"
@@ -679,7 +670,7 @@ export default function ManagerProjects() {
                             disabled={refreshing}
                             onClick={() => loadProjects(false)}
                         >
-                            {refreshing ? 'جاري التحديث...' : '↻ تحديث'}
+                            {refreshing ? 'جاري التحديث...' : 'تحديث'}
                         </button>
 
                         <button
@@ -687,7 +678,7 @@ export default function ManagerProjects() {
                             className="create-button"
                             onClick={openCreateModal}
                         >
-                            ＋ مشروع جديد
+                            + مشروع جديد
                         </button>
 
                     </div>
@@ -733,7 +724,7 @@ export default function ManagerProjects() {
                     <div className="stat-card">
                         <div className="stat-icon">⚙️</div>
                         <div>
-                            <span>قيد التنفيذ</span>
+                            <span>جاري التجهيز</span>
                             <strong>{statistics.inProgress}</strong>
                         </div>
                     </div>
@@ -743,14 +734,6 @@ export default function ManagerProjects() {
                         <div>
                             <span>مكتملة</span>
                             <strong>{statistics.completed}</strong>
-                        </div>
-                    </div>
-
-                    <div className="stat-card">
-                        <div className="stat-icon">🎨</div>
-                        <div>
-                            <span>بها Assignments</span>
-                            <strong>{statistics.assigned}</strong>
                         </div>
                     </div>
 
@@ -801,7 +784,7 @@ export default function ManagerProjects() {
                             }
                         >
                             <option value="all">كل الحالات</option>
-                            <option value="in-progress">قيد التنفيذ</option>
+                            <option value="in-progress">جاري التجهيز</option>
                             <option value="completed">مكتمل</option>
                             <option value="pending">معلق</option>
                         </select>
@@ -872,9 +855,9 @@ export default function ManagerProjects() {
                 {filteredProjects.length === 0 ? (
                     <section className="empty-state">
 
-                        <div className="empty-icon">📂</div>
+                        <div className="empty-icon">📁</div>
 
-                        <h2>لا توجد مشاريع</h2>
+                        <h3>لا توجد مشاريع</h3>
 
                         <p>
                             {projects.length === 0
@@ -885,15 +868,13 @@ export default function ManagerProjects() {
                         {projects.length === 0 ? (
                             <button
                                 type="button"
-                                className="create-button"
                                 onClick={openCreateModal}
                             >
-                                ＋ إنشاء أول مشروع
+                                + إنشاء أول مشروع
                             </button>
                         ) : (
                             <button
                                 type="button"
-                                className="clear-filter-button"
                                 onClick={clearFilters}
                             >
                                 مسح الفلاتر
@@ -905,52 +886,61 @@ export default function ManagerProjects() {
                     <section className="projects-grid">
 
                         {filteredProjects.map((project) => {
-                            const id = getId(project);
+                            const projectId = getId(project);
                             const progress = getCheckpointProgress(project);
+                            const briefUrl = getBriefUrl(project);
                             const overdue = isOverdue(project);
 
                             return (
                                 <article
-                                    key={id}
+                                    key={projectId}
                                     className="project-card"
+                                    onClick={() => openProject(projectId)}
                                 >
 
-                                    <div className="project-card-top">
+                                    <div className="card-top">
 
                                         <div className="project-icon">📁</div>
 
-                                        <div className="project-card-title">
-                                            <h2>
-                                                {project.projectName ||
-                                                    'مشروع بدون اسم'}
-                                            </h2>
+                                        <div className="card-top-end">
 
-                                            <span>
-                                                {project.briefName ||
-                                                    'OSTUDIO Project'}
+                                            <span
+                                                className={`status-badge ${getStatusClass(
+                                                    project?.status
+                                                )}`}
+                                            >
+                                                {getStatusLabel(project?.status)}
                                             </span>
+
+                                            <button
+                                                type="button"
+                                                className="card-delete-button"
+                                                aria-label="حذف المشروع"
+                                                title="حذف المشروع"
+                                                onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    openDeleteModal(project);
+                                                }}
+                                            >
+                                                🗑
+                                            </button>
+
                                         </div>
 
-                                        <span
-                                            className={`status-badge ${getStatusClass(
-                                                project.status
-                                            )}`}
-                                        >
-                                            {getStatusLabel(project.status)}
-                                        </span>
-
                                     </div>
+
+                                    <h3>{getProjectName(project)}</h3>
 
                                     <p className="project-description">
                                         {getProjectDescription(project)}
                                     </p>
 
-                                    <div className="project-meta">
+                                    <div className="project-info">
 
                                         <div>
                                             <span>البداية</span>
                                             <strong>
-                                                {formatDate(project.startDate)}
+                                                {formatDate(project?.startDate)}
                                             </strong>
                                         </div>
 
@@ -963,7 +953,7 @@ export default function ManagerProjects() {
                                                         : ''
                                                 }
                                             >
-                                                {formatDate(project.deadline)}
+                                                {formatDate(project?.deadline)}
                                             </strong>
                                         </div>
 
@@ -971,7 +961,7 @@ export default function ManagerProjects() {
 
                                     <div className="progress-section">
 
-                                        <div className="progress-header">
+                                        <div className="progress-label">
                                             <span>Checkpoints</span>
                                             <strong>{progress}%</strong>
                                         </div>
@@ -979,66 +969,29 @@ export default function ManagerProjects() {
                                         <div className="progress-track">
                                             <div
                                                 className="progress-fill"
-                                                style={{
-                                                    width: `${progress}%`
-                                                }}
+                                                style={{ width: `${progress}%` }}
                                             />
                                         </div>
 
                                     </div>
 
-                                    <div className="team-section">
-
-                                        <div className="team-item">
-                                            <span className="team-icon">🎨</span>
-                                            <div>
-                                                <small>Project Designer</small>
-                                                <strong>
-                                                    {getDesignerName(project)}
-                                                </strong>
-                                            </div>
-                                        </div>
-
-                                        <div className="team-item">
-                                            <span className="team-icon">🖥️</span>
-                                            <div>
-                                                <small>
-                                                    Presentation Designer
-                                                </small>
-                                                <strong>
-                                                    {getPresenterName(project)}
-                                                </strong>
-                                            </div>
-                                        </div>
-
-                                    </div>
-
-                                    <div className="project-card-actions">
-
-                                        <button
-                                            type="button"
-                                            className="open-button"
-                                            onClick={() =>
-                                                navigate(
-                                                    `/manager/projects/${id}`
-                                                )
+                                    {briefUrl && (
+                                        <a
+                                            className="brief-link"
+                                            href={briefUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            onClick={(event) =>
+                                                event.stopPropagation()
                                             }
                                         >
-                                            فتح التفاصيل
-                                            <span>←</span>
-                                        </button>
+                                            📎 {project?.briefName || 'فتح البريف'}
+                                        </a>
+                                    )}
 
-                                        <button
-                                            type="button"
-                                            className="card-delete-button"
-                                            aria-label="حذف المشروع"
-                                            onClick={() =>
-                                                openDeleteModal(project)
-                                            }
-                                        >
-                                            🗑
-                                        </button>
-
+                                    <div className="card-footer">
+                                        <span>فتح التفاصيل</span>
+                                        <b>←</b>
                                     </div>
 
                                 </article>
@@ -1290,7 +1243,7 @@ export default function ManagerProjects() {
                 .projects-container {
                     width: min(1440px, calc(100% - 48px));
                     margin: 0 auto;
-                    padding: 105px 0 60px;
+                    padding: 110px 0 60px;
                 }
 
 
@@ -1298,61 +1251,45 @@ export default function ManagerProjects() {
 
                 .page-header {
                     display: flex;
-                    justify-content: space-between;
-                    align-items: flex-end;
-                    gap: 20px;
-                    margin-bottom: 20px;
-                }
-
-                .page-kicker {
-                    color: #94a3b8;
-                    font-size: 10px;
-                    letter-spacing: 1.5px;
-                    font-weight: 900;
-                    margin-bottom: 5px;
-                }
-
-                .page-header h1 {
-                    margin: 0;
-                    color: #111827;
-                    font-size: 30px;
-                    font-weight: 900;
-                }
-
-                .page-header p {
-                    margin: 7px 0 0;
-                    color: #64748b;
-                    font-size: 12px;
+                    flex-direction: column;
+                    align-items: stretch;
+                    gap: 18px;
+                    margin-bottom: 25px;
                 }
 
                 .header-actions {
                     display: flex;
                     align-items: center;
-                    gap: 8px;
+                    justify-content: flex-start;
+                    align-self: flex-start;
+                    gap: 9px;
                     direction: ltr;
                 }
 
                 .refresh-button,
                 .create-button {
-                    border-radius: 9px;
-                    padding: 10px 14px;
+                    border-radius: 10px;
+                    padding: 10px 15px;
                     cursor: pointer;
                     font-family: inherit;
-                    font-size: 12px;
+                    font-size: 11px;
                     font-weight: 900;
                 }
 
                 .refresh-button {
-                    border: 1px solid #dbe3ed;
+                    border: 1px solid #e2e8f0;
                     background: #ffffff;
-                    color: #475569;
+                    color: #334155;
                 }
 
                 .create-button {
-                    border: 0;
+                    border: 1px solid #111827;
                     background: #111827;
                     color: #ffffff;
                 }
+
+                .refresh-button:hover { background: #f8fafc; }
+                .create-button:hover { background: #1f2937; }
 
                 .refresh-button:disabled {
                     opacity: 0.55;
@@ -1366,9 +1303,9 @@ export default function ManagerProjects() {
                     display: flex;
                     align-items: center;
                     gap: 10px;
-                    padding: 12px 14px;
-                    border-radius: 11px;
-                    margin-bottom: 15px;
+                    padding: 13px 15px;
+                    border-radius: 12px;
+                    margin-bottom: 16px;
                     font-size: 12px;
                 }
 
@@ -1378,7 +1315,7 @@ export default function ManagerProjects() {
                     border: 0;
                     background: transparent;
                     cursor: pointer;
-                    font-size: 18px;
+                    font-size: 19px;
                 }
 
                 .error-alert {
@@ -1398,44 +1335,46 @@ export default function ManagerProjects() {
 
                 .stats-grid {
                     display: grid;
-                    grid-template-columns: repeat(5, minmax(0, 1fr));
-                    gap: 11px;
-                    margin-bottom: 17px;
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                    gap: 13px;
+                    margin-bottom: 20px;
                 }
 
                 .stat-card {
                     display: flex;
                     align-items: center;
-                    gap: 10px;
+                    gap: 12px;
                     background: #ffffff;
                     border: 1px solid #e8edf4;
-                    border-radius: 13px;
-                    padding: 13px;
+                    border-radius: 15px;
+                    padding: 16px;
+                    box-shadow: 0 6px 22px rgba(15, 23, 42, 0.035);
                 }
 
                 .stat-icon {
-                    width: 38px;
-                    height: 38px;
+                    width: 42px;
+                    height: 42px;
                     flex-shrink: 0;
-                    border-radius: 10px;
+                    border-radius: 12px;
                     background: #f1f5f9;
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    font-size: 17px;
+                    font-size: 18px;
                 }
 
                 .stat-card span {
                     display: block;
                     color: #64748b;
-                    font-size: 11px;
-                    margin-bottom: 3px;
+                    font-size: 9px;
+                    margin-bottom: 5px;
+                    white-space: nowrap;
                 }
 
                 .stat-card strong {
                     display: block;
-                    color: #334155;
-                    font-size: 20px;
+                    color: #111827;
+                    font-size: 21px;
                     font-weight: 900;
                 }
 
@@ -1447,8 +1386,8 @@ export default function ManagerProjects() {
                 .filters-card {
                     background: #ffffff;
                     border: 1px solid #e8edf4;
-                    border-radius: 14px;
-                    padding: 13px;
+                    border-radius: 18px;
+                    padding: 16px;
                     margin-bottom: 17px;
                 }
 
@@ -1456,24 +1395,22 @@ export default function ManagerProjects() {
                     display: flex;
                     align-items: center;
                     gap: 8px;
-                    border: 1px solid #dfe6ef;
+                    height: 41px;
+                    border: 1px solid #e2e8f0;
                     border-radius: 9px;
-                    padding: 0 10px;
+                    padding: 0 11px;
                     margin-bottom: 10px;
                 }
-
-                .search-box span { font-size: 13px; }
 
                 .search-box input {
                     flex: 1;
                     min-width: 0;
                     border: 0;
                     outline: 0;
-                    padding: 11px 0;
+                    background: transparent;
                     color: #334155;
                     font-family: inherit;
-                    font-size: 12px;
-                    background: transparent;
+                    font-size: 11px;
                 }
 
                 .search-box button {
@@ -1481,7 +1418,7 @@ export default function ManagerProjects() {
                     background: transparent;
                     color: #94a3b8;
                     cursor: pointer;
-                    font-size: 16px;
+                    font-size: 17px;
                 }
 
                 .filter-row {
@@ -1492,14 +1429,15 @@ export default function ManagerProjects() {
 
                 .filter-row select {
                     width: 100%;
-                    border: 1px solid #dfe6ef;
-                    border-radius: 8px;
+                    height: 41px;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 9px;
                     background: #ffffff;
                     color: #475569;
-                    padding: 10px;
+                    padding: 0 10px;
                     outline: 0;
                     font-family: inherit;
-                    font-size: 12px;
+                    font-size: 10px;
                 }
 
 
@@ -1539,79 +1477,61 @@ export default function ManagerProjects() {
                 }
 
 
-                /* Cards */
+                /* Project Cards (same look as the Manager dashboard) */
 
                 .projects-grid {
                     display: grid;
                     grid-template-columns: repeat(3, minmax(0, 1fr));
-                    gap: 14px;
+                    gap: 13px;
                 }
 
                 .project-card {
                     background: #ffffff;
                     border: 1px solid #e8edf4;
-                    border-radius: 16px;
+                    border-radius: 15px;
                     padding: 16px;
-                    transition: transform 0.18s ease, box-shadow 0.18s ease;
+                    cursor: pointer;
+                    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
                 }
 
                 .project-card:hover {
-                    transform: translateY(-2px);
-                    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.07);
+                    transform: translateY(-3px);
+                    border-color: #cbd5e1;
+                    box-shadow: 0 14px 30px rgba(15, 23, 42, 0.07);
                 }
 
-                .project-card-top {
+                .card-top {
                     display: flex;
-                    align-items: flex-start;
-                    gap: 9px;
+                    justify-content: space-between;
+                    align-items: center;
+                    gap: 10px;
+                    margin-bottom: 14px;
+                }
+
+                .card-top-end {
+                    display: flex;
+                    align-items: center;
+                    gap: 7px;
                 }
 
                 .project-icon {
-                    width: 42px;
-                    height: 42px;
-                    flex-shrink: 0;
+                    width: 40px;
+                    height: 40px;
                     border-radius: 11px;
-                    background: #f1f5f9;
+                    background: #f8fafc;
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    font-size: 18px;
-                }
-
-                .project-card-title {
-                    min-width: 0;
-                    flex: 1;
-                }
-
-                .project-card-title h2 {
-                    margin: 0;
-                    color: #1e293b;
-                    font-size: 14px;
-                    font-weight: 900;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
-
-                .project-card-title span {
-                    display: block;
-                    color: #94a3b8;
-                    font-size: 10px;
-                    margin-top: 4px;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
+                    font-size: 19px;
                 }
 
                 .status-badge {
                     display: inline-flex;
                     align-items: center;
-                    justify-content: center;
                     border-radius: 999px;
                     padding: 5px 9px;
-                    font-size: 10px;
+                    font-size: 8px;
                     font-weight: 900;
-                    white-space: nowrap;
                 }
 
                 .status-completed { background: #dcfce7; color: #166534; }
@@ -1619,203 +1539,171 @@ export default function ManagerProjects() {
                 .status-pending { background: #fef3c7; color: #92400e; }
                 .status-default { background: #f1f5f9; color: #475569; }
 
-                .project-description {
-                    min-height: 44px;
-                    margin: 13px 0;
-                    color: #64748b;
+                .card-delete-button {
+                    width: 26px;
+                    height: 26px;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    border: 1px solid #fecdd3;
+                    border-radius: 7px;
+                    background: #fff1f2;
+                    color: #be123c;
+                    cursor: pointer;
                     font-size: 12px;
+                    transition: background 0.2s ease;
+                }
+
+                .card-delete-button:hover { background: #ffe4e6; }
+
+                .project-card h3 {
+                    margin: 0 0 7px;
+                    color: #111827;
+                    font-size: 15px;
+                    font-weight: 900;
+                }
+
+                .project-description {
+                    height: 38px;
+                    margin: 0 0 13px;
+                    color: #64748b;
+                    font-size: 10px;
                     line-height: 1.8;
                     display: -webkit-box;
-                    -webkit-line-clamp: 2;
                     -webkit-box-orient: vertical;
+                    -webkit-line-clamp: 2;
                     overflow: hidden;
                 }
 
-                .project-meta {
+                .project-info {
                     display: grid;
                     grid-template-columns: repeat(2, minmax(0, 1fr));
-                    gap: 7px;
+                    gap: 8px;
+                    border-top: 1px solid #eef2f7;
+                    padding-top: 12px;
                 }
 
-                .project-meta > div {
-                    background: #f8fafc;
-                    border-radius: 9px;
-                    padding: 9px;
-                }
-
-                .project-meta span {
+                .project-info span {
                     display: block;
                     color: #94a3b8;
-                    font-size: 10px;
-                    margin-bottom: 3px;
+                    font-size: 8px;
+                    margin-bottom: 4px;
                 }
 
-                .project-meta strong {
+                .project-info strong {
+                    display: block;
                     color: #475569;
-                    font-size: 11px;
+                    font-size: 9px;
                 }
 
                 .overdue-text { color: #be123c !important; }
 
+                .progress-section { margin-top: 13px; }
 
-                /* Progress */
-
-                .progress-section { margin-top: 12px; }
-
-                .progress-header {
+                .progress-label {
                     display: flex;
                     justify-content: space-between;
                     margin-bottom: 5px;
                 }
 
-                .progress-header span {
+                .progress-label span {
                     color: #94a3b8;
-                    font-size: 10px;
+                    font-size: 8px;
                 }
 
-                .progress-header strong {
+                .progress-label strong {
                     color: #475569;
-                    font-size: 10px;
+                    font-size: 8px;
                 }
 
                 .progress-track {
                     height: 5px;
-                    background: #e2e8f0;
-                    border-radius: 999px;
                     overflow: hidden;
+                    border-radius: 999px;
+                    background: #e2e8f0;
                 }
 
                 .progress-fill {
                     height: 100%;
-                    background: #334155;
                     border-radius: inherit;
+                    background: #334155;
                     transition: width 0.25s ease;
                 }
 
-
-                /* Team */
-
-                .team-section {
-                    display: grid;
-                    grid-template-columns: repeat(2, minmax(0, 1fr));
-                    gap: 6px;
+                .brief-link {
+                    display: inline-block;
+                    max-width: 100%;
                     margin-top: 12px;
-                }
-
-                .team-item {
-                    display: flex;
-                    align-items: center;
-                    gap: 6px;
-                    min-width: 0;
-                    background: #f8fafc;
-                    border-radius: 8px;
-                    padding: 7px;
-                }
-
-                .team-icon {
-                    width: 28px;
-                    height: 28px;
-                    flex-shrink: 0;
-                    border-radius: 7px;
-                    background: #ffffff;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    font-size: 13px;
-                }
-
-                .team-item div { min-width: 0; }
-
-                .team-item small {
-                    display: block;
-                    color: #94a3b8;
-                    font-size: 9px;
-                    margin-bottom: 2px;
-                }
-
-                .team-item strong {
-                    display: block;
-                    color: #475569;
-                    font-size: 10px;
                     overflow: hidden;
                     text-overflow: ellipsis;
                     white-space: nowrap;
+                    color: #1d4ed8;
+                    font-size: 10px;
+                    font-weight: 800;
+                    text-decoration: none;
                 }
 
+                .brief-link:hover { text-decoration: underline; }
 
-                /* Card actions */
-
-                .project-card-actions {
+                .card-footer {
                     display: flex;
+                    justify-content: space-between;
                     align-items: center;
-                    gap: 6px;
-                    margin-top: 13px;
-                    padding-top: 11px;
                     border-top: 1px solid #eef2f7;
+                    padding-top: 12px;
+                    margin-top: 13px;
+                    color: #64748b;
+                    font-size: 9px;
+                    font-weight: 800;
                 }
 
-                .open-button {
-                    flex: 1;
-                    border: 0;
-                    border-radius: 8px;
-                    background: #111827;
-                    color: #ffffff;
-                    padding: 10px;
-                    cursor: pointer;
-                    font-family: inherit;
-                    font-size: 11px;
-                    font-weight: 900;
-                }
-
-                .open-button span { margin-right: 5px; }
-
-                .card-delete-button {
-                    width: 36px;
-                    height: 36px;
-                    border: 1px solid #fecdd3;
-                    border-radius: 8px;
-                    background: #fff1f2;
-                    color: #be123c;
-                    cursor: pointer;
-                }
+                .card-footer b { font-size: 16px; }
 
 
                 /* Empty */
 
                 .empty-state {
-                    background: #ffffff;
-                    border: 1px solid #e8edf4;
-                    border-radius: 17px;
-                    padding: 55px 20px;
                     text-align: center;
+                    background: #ffffff;
+                    border: 1px dashed #dbe3ed;
+                    border-radius: 15px;
+                    padding: 55px 20px;
                 }
 
                 .empty-icon {
-                    font-size: 42px;
-                    margin-bottom: 12px;
+                    width: 60px;
+                    height: 60px;
+                    margin: 0 auto 13px;
+                    border-radius: 18px;
+                    background: #f1f5f9;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 27px;
                 }
 
-                .empty-state h2 {
+                .empty-state h3 {
                     margin: 0;
-                    color: #334155;
+                    color: #111827;
                     font-size: 18px;
+                    font-weight: 900;
                 }
 
                 .empty-state p {
-                    margin: 7px 0 18px;
+                    margin: 7px 0 15px;
                     color: #94a3b8;
-                    font-size: 12px;
+                    font-size: 11px;
                 }
 
-                .clear-filter-button {
-                    border: 1px solid #dbe3ed;
+                .empty-state button {
+                    border: 0;
                     border-radius: 8px;
-                    background: #ffffff;
-                    color: #475569;
-                    padding: 9px 13px;
+                    background: #111827;
+                    color: #ffffff;
+                    padding: 9px 14px;
                     cursor: pointer;
                     font-family: inherit;
-                    font-size: 12px;
+                    font-size: 10px;
                     font-weight: 800;
                 }
 
@@ -2003,7 +1891,7 @@ export default function ManagerProjects() {
                 /* Responsive */
 
                 @media (max-width: 1200px) {
-                    .stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+                    .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
                     .projects-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
                 }
 
@@ -2013,28 +1901,20 @@ export default function ManagerProjects() {
                         padding-top: 95px;
                     }
 
-                    .page-header {
-                        align-items: flex-start;
-                        flex-direction: column;
-                    }
-
                     .header-actions {
                         width: 100%;
                         flex-wrap: wrap;
                     }
 
                     .filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-                    .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
                 }
 
                 @media (max-width: 600px) {
                     .projects-grid,
                     .stats-grid,
-                    .filter-row,
-                    .team-section { grid-template-columns: 1fr; }
+                    .filter-row { grid-template-columns: 1fr; }
 
                     .modal { padding: 17px; }
-                    .page-header h1 { font-size: 25px; }
                 }
 
             `}</style>

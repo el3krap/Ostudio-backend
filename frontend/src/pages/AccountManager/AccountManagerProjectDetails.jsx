@@ -701,7 +701,7 @@ const AccountManagerProjectDetails = () => {
                                 <p>
                                     {completed
                                         ? 'تم الانتهاء من المشروع.'
-                                        : 'المشروع ما زال قيد التنفيذ.'}
+                                        : 'المشروع ما زال جاري التجهيز.'}
                                 </p>
 
                                 {!completed && (
@@ -903,7 +903,7 @@ const AccountManagerProjectDetails = () => {
                                                     done ? 'completed' : 'pending'
                                                 }`}
                                             >
-                                                {done ? 'مكتملة' : 'قيد التنفيذ'}
+                                                {done ? 'مكتملة' : 'جاري التجهيز'}
                                             </span>
 
                                         </div>
@@ -1021,7 +1021,7 @@ const AccountManagerProjectDetails = () => {
                     <div className="card-header">
                         <div>
                             <span>COORDINATOR NOTES</span>
-                            <h2>ملاحظات الـ Coordinator</h2>
+                            <h2>Coordinator's Notes</h2>
                         </div>
                     </div>
 

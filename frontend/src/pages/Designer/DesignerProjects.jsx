@@ -67,7 +67,7 @@ function getStatusLabel(status) {
         case 'in-progress':
         case 'in_progress':
         case 'progress':
-            return 'قيد التنفيذ';
+            return 'جاري التجهيز';
 
         case 'pending':
             return 'معلق';
@@ -164,9 +164,9 @@ function belongsToUser(project, user) {
 }
 
 const ROLE_LABELS = {
-    main: 'مصمم المشروع',
-    presentation: 'مصمم العرض',
-    both: 'مصمم المشروع والعرض',
+    main: 'Designer',
+    presentation: 'Presentation Designer',
+    both: 'Designer والعرض',
     assigned: 'مشروع متعيّن'
 };
 
@@ -447,7 +447,7 @@ export default function DesignerProjects() {
                         disabled={refreshing}
                         onClick={() => loadProjects(false)}
                     >
-                        {refreshing ? 'جاري التحديث...' : '↻ تحديث'}
+                        {refreshing ? 'جاري التحديث...' : 'تحديث'}
                     </button>
 
                 </section>

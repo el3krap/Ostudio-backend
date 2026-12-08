@@ -141,7 +141,7 @@ function getCheckpointState(checkpoint) {
 }
 
 const CHECKPOINT_STATE_LABELS = {
-    approved: 'معتمدة ✓',
+    approved: 'Done ✓',
     revision: 'تعديل مطلوب',
     review: 'بانتظار مراجعتك',
     waiting: 'بانتظار المصمم'
@@ -373,7 +373,7 @@ export default function CoordinatorProjectDetails() {
             setSuccess(
                 status === 'completed'
                     ? 'تم تحديد المشروع كمكتمل.'
-                    : 'تم إعادة المشروع إلى حالة قيد التنفيذ.'
+                    : 'تم إعادة المشروع إلى حالة جاري التجهيز.'
             );
         } catch (err) {
             setError(err?.message || 'تعذر تحديث حالة المشروع.');
@@ -819,19 +819,19 @@ export default function CoordinatorProjectDetails() {
                                 </div>
 
                                 <div className="form-group full-width">
-                                    <label>ملاحظات الـ Manager</label>
+                                    <label>Manager's Notes</label>
                                     <textarea
                                         name="managerNotes"
                                         value={form.managerNotes}
                                         onChange={handleChange}
                                         rows="4"
-                                        placeholder="ملاحظات الـ Manager..."
+                                        placeholder="Manager's Notes..."
                                         disabled={saving}
                                     />
                                 </div>
 
                                 <div className="form-group full-width">
-                                    <label>ملاحظات الـ Coordinator</label>
+                                    <label>Coordinator's Notes</label>
                                     <textarea
                                         name="coordinatorNotes"
                                         value={form.coordinatorNotes}
@@ -921,12 +921,12 @@ export default function CoordinatorProjectDetails() {
                                 </div>
 
                                 <div className="info-item full">
-                                    <span>ملاحظات الـ Manager</span>
+                                    <span>Manager's Notes</span>
                                     <p>{project.managerNotes || 'لا توجد ملاحظات.'}</p>
                                 </div>
 
                                 <div className="info-item full">
-                                    <span>ملاحظات الـ Coordinator</span>
+                                    <span>Coordinator's Notes</span>
                                     <p>{project.coordinatorNotes || 'لا توجد ملاحظات.'}</p>
                                 </div>
 
@@ -957,7 +957,7 @@ export default function CoordinatorProjectDetails() {
                                 >
                                     {currentStatus === 'completed'
                                         ? '✓ مكتمل'
-                                        : 'قيد التنفيذ'}
+                                        : 'جاري التجهيز'}
                                 </span>
                             </div>
 
@@ -981,7 +981,7 @@ export default function CoordinatorProjectDetails() {
                                         onClick={() => handleStatusChange('in-progress')}
                                         disabled={statusLoading}
                                     >
-                                        {statusLoading ? 'جاري التحديث...' : '↻ إعادة فتح المشروع'}
+                                        {statusLoading ? 'جاري التحديث...' : 'إعادة فتح المشروع'}
                                     </button>
                                 )}
 
@@ -1004,7 +1004,7 @@ export default function CoordinatorProjectDetails() {
                             <div className="person-row">
                                 <div className="person-icon designer">🎨</div>
                                 <div>
-                                    <span>مصمم المشروع</span>
+                                    <span>Designer</span>
                                     <strong>{assignedDesigner}</strong>
                                 </div>
                             </div>
@@ -1012,7 +1012,7 @@ export default function CoordinatorProjectDetails() {
                             <div className="person-row">
                                 <div className="person-icon presenter">🖥️</div>
                                 <div>
-                                    <span>مصمم العرض</span>
+                                    <span>Presentation Designer</span>
                                     <strong>{assignedPresenter}</strong>
                                 </div>
                             </div>
@@ -1042,7 +1042,7 @@ export default function CoordinatorProjectDetails() {
                         <div>
                             <h2>Checkpoints</h2>
                             <p>
-                                أضف مراحل العمل، راجع تصميم المصمم، ثم اعتمده أو اطلب تعديلًا.
+                                
                             </p>
                         </div>
 
@@ -1286,7 +1286,7 @@ export default function CoordinatorProjectDetails() {
                                 {!renderStarted && (
                                     <small>
                                         {approvedCount === checkpoints.length
-                                            ? 'كل الـ Checkpoints معتمدة. ابدأ الـ Render ليظهر للمصمم.'
+                                            ? ''
                                             : ''}
                                     </small>
                                 )}
@@ -1356,7 +1356,7 @@ export default function CoordinatorProjectDetails() {
                                     <div className="file-empty">
                                         {renderStarted
                                             ? 'تم بدء الـ Render. في انتظار رفع المصمم للملف.'
-                                            : 'لم يبدأ الـ Render بعد. اضغط Start Render بعد اعتماد الـ Checkpoints.'}
+                                            : 'Not Found'}
                                     </div>
                                 )}
 
@@ -1372,7 +1372,7 @@ export default function CoordinatorProjectDetails() {
                                 <div className="file-icon presentation-file">🖥️</div>
                                 <div>
                                     <span>Presentation</span>
-                                    <strong>ملف العرض التقديمي</strong>
+                                    <strong>Presentation File</strong>
                                 </div>
                             </div>
 
@@ -1408,7 +1408,7 @@ export default function CoordinatorProjectDetails() {
                                     </>
                                 ) : (
                                     <div className="file-empty">
-                                        في انتظار رفع مصمم العرض التقديمي للملف.
+                                        Not Found
                                     </div>
                                 )}
 
