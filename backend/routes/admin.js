@@ -5,7 +5,11 @@ const mongoose = require('mongoose');
 
 const router = express.Router();
 
-const { firebaseAdminAuth, firebaseAdminDb } = require('../config/firebaseAdmin');
+const {
+    firebaseAdminAuth,
+    firebaseAdminDb,
+    FieldValue,
+} = require('../config/firebaseAdmin');
 const User = require('../models/User');
 const Project = require('../models/Project');
 const Notification = require('../models/Notification');
@@ -63,6 +67,63 @@ function normalizeDate(value) {
     }
 
     return date;
+}
+
+
+// يقبل MongoDB _id أو Firebase UID.
+// صفحة المستخدمين بتجيب القائمة من Firestore، فالـ ID اللي بيوصل
+// للـ API هو الـ Firebase UID.
+async function findUserByAnyId(id) {
+    const value = String(id || '').trim();
+
+    if (!value) return null;
+
+    if (isValidObjectId(value)) {
+        const byId = await User.findById(value);
+
+        if (byId) return byId;
+    }
+
+    return User.findOne({ firebaseUid: value });
+}
+
+
+// هل المستخدم المطلوب هو الأدمن الحالي نفسه؟
+function isSelf(req, user) {
+    if (String(user._id) === String(req.user.mongoId)) {
+        return true;
+    }
+
+    return Boolean(
+        user.firebaseUid &&
+        req.user.firebaseUid &&
+        user.firebaseUid === req.user.firebaseUid
+    );
+}
+
+
+// بيحدّث حالة الحساب في Firestore (المصدر اللي بتقرا منه صفحة المستخدمين).
+// فشل المزامنة بيتسجّل في اللوج ومبيلغيش تحديث MongoDB.
+async function syncFirestoreStatus(user, status) {
+    if (!user.firebaseUid) return;
+
+    try {
+        await firebaseAdminDb
+            .collection('users')
+            .doc(user.firebaseUid)
+            .set(
+                {
+                    status,
+                    updatedAt: FieldValue.serverTimestamp(),
+                },
+                { merge: true }
+            );
+    } catch (error) {
+        console.error(
+            'Firestore status sync error:',
+            error.message
+        );
+    }
 }
 
 
@@ -329,27 +390,22 @@ router.get(
             } = req.params;
 
 
-            if (!isValidObjectId(id)) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid user ID.',
-                });
-            }
+            const found =
+                await findUserByAnyId(id);
 
 
-            const user =
-                await User.findById(id)
-                    .select('-password');
-
-
-            if (!user) {
+            if (!found) {
                 return res.status(404).json({
                     success: false,
                     message:
                         'User not found.',
                 });
             }
+
+
+            const user =
+                await User.findById(found._id)
+                    .select('-password');
 
 
             return res.status(200).json({
@@ -638,17 +694,8 @@ router.put(
             } = req.params;
 
 
-            if (!isValidObjectId(id)) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid user ID.',
-                });
-            }
-
-
             const user =
-                await User.findById(id);
+                await findUserByAnyId(id);
 
 
             if (!user) {
@@ -672,14 +719,14 @@ router.put(
             }
 
 
-            await User.findByIdAndDelete(id);
+            await User.findByIdAndDelete(user._id);
 
 
             return res.status(200).json({
                 success: true,
                 message:
                     'User request rejected successfully.',
-                userId: id,
+                userId: String(user._id),
             });
 
         } catch (error) {
@@ -713,17 +760,8 @@ router.put(
             } = req.params;
 
 
-            if (!isValidObjectId(id)) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid user ID.',
-                });
-            }
-
-
             const user =
-                await User.findById(id);
+                await findUserByAnyId(id);
 
 
             if (!user) {
@@ -751,7 +789,7 @@ router.put(
 
 
             const safeUser =
-                await User.findById(id)
+                await User.findById(user._id)
                     .select('-password');
 
 
@@ -810,15 +848,6 @@ router.put(
             ];
 
 
-            if (!isValidObjectId(id)) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid user ID.',
-                });
-            }
-
-
             if (
                 !allowedRoles.includes(
                     role
@@ -833,7 +862,7 @@ router.put(
 
 
             const user =
-                await User.findById(id);
+                await findUserByAnyId(id);
 
 
             if (!user) {
@@ -851,7 +880,7 @@ router.put(
 
 
             const safeUser =
-                await User.findById(id)
+                await User.findById(user._id)
                     .select('-password');
 
 
@@ -896,17 +925,8 @@ router.put(
             } = req.params;
 
 
-            if (!isValidObjectId(id)) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid user ID.',
-                });
-            }
-
-
             const user =
-                await User.findById(id);
+                await findUserByAnyId(id);
 
 
             if (!user) {
@@ -922,9 +942,14 @@ router.put(
 
             await user.save();
 
+            await syncFirestoreStatus(
+                user,
+                'active'
+            );
+
 
             const safeUser =
-                await User.findById(id)
+                await User.findById(user._id)
                     .select('-password');
 
 
@@ -969,29 +994,8 @@ router.put(
             } = req.params;
 
 
-            if (!isValidObjectId(id)) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid user ID.',
-                });
-            }
-
-
-            if (
-                String(id) ===
-                String(req.user.mongoId)
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'You cannot deactivate your own admin account.',
-                });
-            }
-
-
             const user =
-                await User.findById(id);
+                await findUserByAnyId(id);
 
 
             if (!user) {
@@ -1003,13 +1007,29 @@ router.put(
             }
 
 
+            if (isSelf(req, user)) {
+                return res.status(400).json({
+                    success: false,
+                    message:
+                        'You cannot deactivate your own admin account.',
+                });
+            }
+
+
+            // User.status في MongoDB مفيهوش "inactive"،
+            // فالتعطيل بيتسجّل هناك كـ pending وفي Firestore كـ inactive.
             user.status = 'pending';
 
             await user.save();
 
+            await syncFirestoreStatus(
+                user,
+                'inactive'
+            );
+
 
             const safeUser =
-                await User.findById(id)
+                await User.findById(user._id)
                     .select('-password');
 
 
@@ -1044,7 +1064,8 @@ router.put(
 // DELETE USER (نهائيًا: Firebase Auth + Firestore + Mongo)
 // ======================================================
 //
-// DELETE /api/admin/users/:userId   (userId = MongoDB _id)
+// DELETE /api/admin/users/:userId
+// (userId = MongoDB _id أو Firebase UID)
 //
 // - يرفض الحذف لو المستخدم مرتبط بمشاريع، إلا مع ?force=true
 // - مع force: بيفك ارتباط المصمم / مصمم العرض من المشاريع
@@ -1059,26 +1080,19 @@ router.delete(
         try {
             const { userId } = req.params;
 
-            if (!mongoose.Types.ObjectId.isValid(userId)) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Invalid user ID.',
-                });
-            }
-
-            if (String(userId) === String(req.user.mongoId)) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'لا يمكنك حذف حسابك الحالي.',
-                });
-            }
-
-            const user = await User.findById(userId);
+            const user = await findUserByAnyId(userId);
 
             if (!user) {
                 return res.status(404).json({
                     success: false,
                     message: 'User not found.',
+                });
+            }
+
+            if (isSelf(req, user)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'لا يمكنك حذف حسابك الحالي.',
                 });
             }
 
@@ -1147,7 +1161,7 @@ router.delete(
             return res.status(200).json({
                 success: true,
                 message: 'تم حذف المستخدم نهائيًا.',
-                userId,
+                userId: String(user._id),
             });
         } catch (error) {
             console.error('❌ Admin delete user error:', error);

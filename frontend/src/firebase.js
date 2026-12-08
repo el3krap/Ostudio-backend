@@ -1,3 +1,4 @@
+// frontend/src/firebase.js
 
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
@@ -13,11 +14,12 @@ const firebaseConfig = {
     appId: import.meta.env.VITE_FIREBASE_APP_ID
 };
 
+// storageBucket اختياري: رفع الملفات بيتم عن طريق Cloudinary مش Firebase Storage،
+// فغيابه ميوقفش التطبيق كله.
 const requiredConfig = [
     'apiKey',
     'authDomain',
     'projectId',
-    'storageBucket',
     'messagingSenderId',
     'appId'
 ];
@@ -28,7 +30,11 @@ const missingConfig = requiredConfig.filter(
 
 if (missingConfig.length > 0) {
     throw new Error(
-        `Missing Firebase configuration: ${missingConfig.join(', ')}`
+        `Missing Firebase configuration: ${missingConfig
+            .map((key) => `VITE_FIREBASE_${key
+                .replace(/([A-Z])/g, '_$1')
+                .toUpperCase()}`)
+            .join(', ')}`
     );
 }
 
