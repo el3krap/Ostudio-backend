@@ -5,7 +5,7 @@ const mongoose = require('mongoose');
 
 const router = express.Router();
 
-const { firebaseAdminDb } = require('../config/firebaseAdmin');
+const { firebaseAdminAuth, firebaseAdminDb } = require('../config/firebaseAdmin');
 const User = require('../models/User');
 const Project = require('../models/Project');
 const Notification = require('../models/Notification');
@@ -1041,74 +1041,120 @@ router.put(
 
 
 // ======================================================
-// DELETE USER
+// DELETE USER (نهائيًا: Firebase Auth + Firestore + Mongo)
+// ======================================================
+//
+// DELETE /api/admin/users/:userId   (userId = MongoDB _id)
+//
+// - يرفض الحذف لو المستخدم مرتبط بمشاريع، إلا مع ?force=true
+// - مع force: بيفك ارتباط المصمم / مصمم العرض من المشاريع
+//   (المشاريع اللي createdBy أو assignedCoordinator فيها المستخدم
+//    لازم تنقل ملكيتها لمستخدم تاني قبل الحذف)
+// - يمسح حساب Firebase Auth ووثيقة Firestore وإشعاراته وحساب Mongo
 // ======================================================
 
 router.delete(
-    '/users/:id',
+    '/users/:userId',
     async (req, res) => {
         try {
+            const { userId } = req.params;
 
-            const {
-                id,
-            } = req.params;
-
-
-            if (!isValidObjectId(id)) {
+            if (!mongoose.Types.ObjectId.isValid(userId)) {
                 return res.status(400).json({
                     success: false,
-                    message:
-                        'Invalid user ID.',
+                    message: 'Invalid user ID.',
                 });
             }
 
-
-            if (
-                String(id) ===
-                String(req.user.mongoId)
-            ) {
+            if (String(userId) === String(req.user.mongoId)) {
                 return res.status(400).json({
                     success: false,
-                    message:
-                        'You cannot delete your own admin account.',
+                    message: 'لا يمكنك حذف حسابك الحالي.',
                 });
             }
 
-
-            const user =
-                await User.findById(id);
-
+            const user = await User.findById(userId);
 
             if (!user) {
                 return res.status(404).json({
                     success: false,
-                    message:
-                        'User not found.',
+                    message: 'User not found.',
                 });
             }
 
+            // حماية: لو المستخدم مرتبط بمشاريع، الحذف هيسيب مراجع يتيمة
+            const linkedProjects = await Project.countDocuments({
+                $or: [
+                    { createdBy: user._id },
+                    { assignedCoordinator: user._id },
+                    { assignedDesigner: user._id },
+                    { assignedPresenter: user._id },
+                ],
+            });
 
-            await User.findByIdAndDelete(id);
+            if (linkedProjects > 0 && req.query.force !== 'true') {
+                return res.status(409).json({
+                    success: false,
+                    message: `المستخدم مرتبط بـ ${linkedProjects} مشروع. أزل ارتباطاته أولًا أو استخدم الحذف الإجباري.`,
+                    linkedProjects,
+                });
+            }
 
+            // 1) Firebase Auth (لو الحساب مش موجود نتجاهل الخطأ)
+            if (user.firebaseUid) {
+                try {
+                    await firebaseAdminAuth.deleteUser(user.firebaseUid);
+                } catch (err) {
+                    if (err.code !== 'auth/user-not-found') throw err;
+                }
+
+                // 2) Firestore
+                await firebaseAdminDb
+                    .collection('users')
+                    .doc(user.firebaseUid)
+                    .delete();
+            }
+
+            // 3) فك الارتباط من المشاريع (في حالة force)
+            await Project.updateMany(
+                { assignedDesigner: user._id },
+                {
+                    $set: {
+                        assignedDesigner: null,
+                        assignedDesignerId: '',
+                        assignedDesignerName: '',
+                    },
+                }
+            );
+
+            await Project.updateMany(
+                { assignedPresenter: user._id },
+                {
+                    $set: {
+                        assignedPresenter: null,
+                        assignedPresenterId: '',
+                        assignedPresenterName: '',
+                    },
+                }
+            );
+
+            // 4) إشعاراته
+            await Notification.deleteMany({ recipient: user._id });
+
+            // 5) MongoDB
+            await User.findByIdAndDelete(user._id);
 
             return res.status(200).json({
                 success: true,
-                message:
-                    'User deleted successfully.',
-                userId: id,
+                message: 'تم حذف المستخدم نهائيًا.',
+                userId,
             });
-
         } catch (error) {
-
-            console.error(
-                '❌ Admin delete user error:',
-                error
-            );
+            console.error('❌ Admin delete user error:', error);
 
             return res.status(500).json({
                 success: false,
-                message:
-                    'Failed to delete user.',
+                message: 'تعذر حذف المستخدم.',
             });
         }
     }

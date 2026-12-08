@@ -68,6 +68,9 @@ const AdminUsers = () => {
     const [deleting, setDeleting] = useState(false);
     const [processingId, setProcessingId] = useState(null);
 
+    /* عدد المشاريع المرتبطة بالمستخدم (بيظهر لما الباك يرجع 409) */
+    const [linkedProjects, setLinkedProjects] = useState(null);
+
     /* Pending requests */
     const [pendingTarget, setPendingTarget] = useState(null);
     const [showApproveModal, setShowApproveModal] = useState(false);
@@ -640,6 +643,7 @@ const AdminUsers = () => {
 
         setSelectedUser(item);
         setModalError('');
+        setLinkedProjects(null);
         setShowDeleteModal(true);
     };
 
@@ -651,9 +655,10 @@ const AdminUsers = () => {
         setShowDeleteModal(false);
         setSelectedUser(null);
         setModalError('');
+        setLinkedProjects(null);
     };
 
-    const confirmDelete = async () => {
+    const confirmDelete = async (force = false) => {
         if (!selectedUser) {
             return;
         }
@@ -672,7 +677,7 @@ const AdminUsers = () => {
                 // طلب تسجيل لسه ما اتوافقش عليه
                 await rejectUser(userId);
             } else {
-                await deleteUser(userId);
+                await deleteUser(userId, { force });
             }
 
             setUsers((previous) =>
@@ -683,8 +688,17 @@ const AdminUsers = () => {
 
             setShowDeleteModal(false);
             setSelectedUser(null);
+            setLinkedProjects(null);
         } catch (err) {
             console.error('❌ Delete User Error:', err);
+
+            // المستخدم مرتبط بمشاريع: نعرض زر الحذف الإجباري
+            if (
+                err?.status === 409 &&
+                err?.data?.linkedProjects
+            ) {
+                setLinkedProjects(err.data.linkedProjects);
+            }
 
             setModalError(
                 err?.message ||
@@ -1524,16 +1538,39 @@ const AdminUsers = () => {
                             </div>
                         )}
 
+                        {linkedProjects ? (
+                            <div className="force-warning">
+                                الحذف الإجباري هيفك ارتباط المستخدم
+                                كمصمم / مصمم عرض من المشاريع، لكن
+                                المشاريع اللي أنشأها أو كان Coordinator
+                                لها هتفضل بمرجع لمستخدم محذوف. الأفضل
+                                تنقل ملكيتها لمستخدم تاني الأول.
+                            </div>
+                        ) : null}
+
                         <div className="modal-actions center">
 
-                            <button
-                                type="button"
-                                className="danger-confirm"
-                                onClick={confirmDelete}
-                                disabled={deleting}
-                            >
-                                {deleting ? '...' : 'Yes'}
-                            </button>
+                            {linkedProjects ? (
+                                <button
+                                    type="button"
+                                    className="danger-confirm"
+                                    onClick={() => confirmDelete(true)}
+                                    disabled={deleting}
+                                >
+                                    {deleting
+                                        ? '...'
+                                        : `حذف إجباري (${linkedProjects} مشروع)`}
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    className="danger-confirm"
+                                    onClick={() => confirmDelete(false)}
+                                    disabled={deleting}
+                                >
+                                    {deleting ? '...' : 'Yes'}
+                                </button>
+                            )}
 
                             <button
                                 type="button"
@@ -2190,6 +2227,18 @@ const AdminUsers = () => {
                     color: #991b1b;
                     font-size: 11px;
                     line-height: 1.7;
+                    text-align: right;
+                }
+
+                .force-warning {
+                    margin-bottom: 14px;
+                    padding: 10px 12px;
+                    border: 1px solid #fed7aa;
+                    border-radius: 8px;
+                    background: #fff7ed;
+                    color: #9a3412;
+                    font-size: 11px;
+                    line-height: 1.8;
                     text-align: right;
                 }
 

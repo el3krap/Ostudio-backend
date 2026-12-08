@@ -152,11 +152,17 @@ async function backendRequest(endpoint, options = {}) {
     }
 
     if (!response.ok || result?.success === false) {
-        throw new Error(
+        const error = new Error(
             result?.message ||
             result?.error ||
             `فشل الطلب (HTTP ${response.status}).`
         );
+
+        // مهم للصفحات: الـ status والبيانات الإضافية (زي linkedProjects)
+        error.status = response.status;
+        error.data = result;
+
+        throw error;
     }
 
     return result;
@@ -450,13 +456,20 @@ async function updateUserRole(userId, role) {
     return changeUserRole(userId, role);
 }
 
+// التنشيط والتعطيل بيتنفذوا من الباك إند عشان Firestore و MongoDB
+// يتحدّثوا مع بعض (قوائم المصممين/المنسقين بتقرأ من MongoDB).
+
 async function activateUser(userId) {
-    return updateOneDocument(
-        'users',
-        userId,
-        { status: 'active' },
-        'المستخدم'
+    await requireAdmin();
+
+    const validId = validateId(userId, 'المستخدم');
+
+    const result = await backendRequest(
+        `/admin/users/${encodeURIComponent(validId)}/activate`,
+        { method: 'PUT' }
     );
+
+    return result?.user || result?.data || result;
 }
 
 async function deactivateUser(userId) {
@@ -467,15 +480,22 @@ async function deactivateUser(userId) {
         throw new Error('لا يمكن تعطيل حساب الأدمن الحالي.');
     }
 
-    return updateOneDocument(
-        'users',
-        validId,
-        { status: 'inactive' },
-        'المستخدم'
+    const result = await backendRequest(
+        `/admin/users/${encodeURIComponent(validId)}/deactivate`,
+        { method: 'PUT' }
     );
+
+    return result?.user || result?.data || result;
 }
 
-async function deleteUser(userId) {
+/**
+ * حذف نهائي: Firebase Auth + Firestore + MongoDB (من الباك إند).
+ * الـ userId هنا هو الـ Firebase UID (أو الـ MongoDB _id، الباك بيقبل الاتنين).
+ *
+ * لو المستخدم مرتبط بمشاريع الباك بيرجع 409 ومعاها error.data.linkedProjects،
+ * وتقدر تعيد الطلب مع { force: true }.
+ */
+async function deleteUser(userId, { force = false } = {}) {
     const admin = await requireAdmin();
     const validId = validateId(userId, 'المستخدم');
 
@@ -483,8 +503,9 @@ async function deleteUser(userId) {
         throw new Error('لا يمكن حذف حساب الأدمن الحالي.');
     }
 
-    throw new Error(
-        'حذف المستخدم يحتاج Cloud Function لحذف حساب Firebase Authentication وملف Firestore معًا.'
+    return backendRequest(
+        `/admin/users/${encodeURIComponent(validId)}${force ? '?force=true' : ''}`,
+        { method: 'DELETE' }
     );
 }
 
