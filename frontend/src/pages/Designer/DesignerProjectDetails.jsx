@@ -1246,7 +1246,7 @@ export default function DesignerProjectDetails() {
                             <div>
                                 <h2>Checkpoints</h2>
                                 <p>
-                                    ارفع تصميم كل مرحلة، وتابع اعتماد المدير أو المنسق أو التعديلات المطلوبة.
+                                    Upload The Final Render File
                                 </p>
                             </div>
 
@@ -1410,7 +1410,7 @@ export default function DesignerProjectDetails() {
 
                                                     {checkpoint.revisionNote && !approved && (
                                                         <div className="cp-comment">
-                                                            <span>تعليق المراجع: التعديل المطلوب</span>
+                                                            <span>التعديلات المطلوبة</span>
                                                             <p dir="auto">{checkpoint.revisionNote}</p>
                                                         </div>
                                                     )}
@@ -1455,8 +1455,7 @@ export default function DesignerProjectDetails() {
                                 <div>🔒</div>
                                 <h3>مرحلة الـ Render لم تبدأ بعد</h3>
                                 <p>
-                                    سيظهر هنا رفع الملف عندما يعتمد المدير أو المنسق كل الـ Checkpoints
-                                    ويضغط Start Render.
+                                    The File Upload Option Will Appear Here When Approved All The Checkpoints.
                                 </p>
                             </div>
 
@@ -1700,7 +1699,7 @@ export default function DesignerProjectDetails() {
                         <div className="modal-header">
 
                             <div>
-                                <h2>رفع تصميم الـ Checkpoint</h2>
+                                <h2>Upload Design</h2>
                                 <p dir="auto">
                                     {checkpointModal.title || checkpointModal.name || 'Checkpoint'}
                                 </p>
@@ -1718,7 +1717,7 @@ export default function DesignerProjectDetails() {
 
                         {checkpointModal.revisionNote && (
                             <div className="cp-comment in-modal">
-                                <span>تعليق المراجع: التعديل المطلوب</span>
+                                <span>التعديلات المطلوبة</span>
                                 <p dir="auto">{checkpointModal.revisionNote}</p>
                             </div>
                         )}
@@ -1792,7 +1791,7 @@ export default function DesignerProjectDetails() {
                                 >
                                     {checkpointSaving
                                         ? 'جاري الرفع...'
-                                        : 'رفع وإرسال للمراجعة'}
+                                        : 'Upload'}
                                 </button>
 
                             </div>

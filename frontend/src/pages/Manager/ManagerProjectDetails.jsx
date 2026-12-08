@@ -1646,7 +1646,7 @@ export default function ManagerProjectDetails() {
                                     <small>
                                         {approvedCount === checkpoints.length
                                             ? 'كل الـ Checkpoints معتمدة. ابدأ الـ Render ليظهر للمصمم.'
-                                            : 'اعتمد كل الـ Checkpoints (Done) لتفعيل Start Render.'}
+                                            : ''}
                                     </small>
                                 )}
 
@@ -1664,7 +1664,7 @@ export default function ManagerProjectDetails() {
 
                     <div className="section-title-block">
                         <h2>ملفات المشروع</h2>
-                        <p>الملفات التي يرفعها المصممون للـ Render والعرض التقديمي.</p>
+                        <p></p>
                     </div>
 
                     <div className="files-grid">
@@ -1677,7 +1677,7 @@ export default function ManagerProjectDetails() {
                                 <div className="file-icon">🎬</div>
                                 <div>
                                     <span>Render</span>
-                                    <strong>الملف النهائي للـ Render</strong>
+                                    <strong>Final Render</strong>
                                 </div>
                                 {project.renderStatus && (
                                     <em className="file-status">{project.renderStatus}</em>
