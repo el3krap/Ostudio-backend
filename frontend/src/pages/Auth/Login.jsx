@@ -287,9 +287,6 @@ const Login = () => {
                             OSTUDIO
                         </h1>
 
-                        <p>
-                            PROJECT MANAGEMENT
-                        </p>
                     </div>
 
                 </div>
@@ -306,7 +303,7 @@ const Login = () => {
                     </h2>
 
                     <p>
-                        ادخل إلى حسابك للمتابعة
+                        
                     </p>
 
                 </div>

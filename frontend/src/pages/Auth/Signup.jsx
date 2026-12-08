@@ -39,26 +39,22 @@ const Signup = () => {
         {
             value: 'manager',
             title: 'Manager',
-            description:
-                'إدارة المشاريع بالكامل ومتابعة جميع أعمال الاستوديو.'
+            
         },
         {
             value: 'account_manager',
             title: 'Account Manager',
-            description:
-                'إنشاء وإدارة المشاريع الخاصة بك ومتابعة تفاصيلها.'
+            
         },
         {
             value: 'coordinator',
             title: 'Coordinator',
-            description:
-                'متابعة المشاريع وتنسيق العمل وتعيين المصممين.'
+            
         },
         {
             value: 'designer',
             title: 'Designer',
-            description:
-                'استقبال المشاريع والمهام التي يتم تعيينها لك.'
+            
         }
     ];
 
@@ -302,7 +298,7 @@ const Signup = () => {
                         </div>
 
                         <p className="brand-description">
-                            Project Management Platform
+                            
                         </p>
 
                     </section>
@@ -827,7 +823,7 @@ const Signup = () => {
                     </div>
 
                     <p className="brand-description">
-                        Project Management Platform
+                        
                     </p>
 
                 </section>
@@ -845,7 +841,7 @@ const Signup = () => {
                         </h1>
 
                         <p>
-                            أنشئ طلب حساب وسيتم مراجعته واعتماده من المسؤول.
+                            
                         </p>
 
                     </div>
