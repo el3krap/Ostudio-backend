@@ -1061,17 +1061,21 @@ router.put(
 
 
 // ======================================================
-// DELETE USER (نهائيًا: Firebase Auth + Firestore + Mongo)
+// DELETE USER (حذف الحساب فقط)
 // ======================================================
 //
 // DELETE /api/admin/users/:userId
 // (userId = MongoDB _id أو Firebase UID)
 //
-// - يرفض الحذف لو المستخدم مرتبط بمشاريع، إلا مع ?force=true
-// - مع force: بيفك ارتباط المصمم / مصمم العرض من المشاريع
-//   (المشاريع اللي createdBy أو assignedCoordinator فيها المستخدم
-//    لازم تنقل ملكيتها لمستخدم تاني قبل الحذف)
-// - يمسح حساب Firebase Auth ووثيقة Firestore وإشعاراته وحساب Mongo
+// بيمسح الحساب نفسه فقط:
+// - حساب Firebase Auth
+// - وثيقة Firestore
+// - إشعارات المستخدم
+// - حساب MongoDB
+//
+// المشاريع والتصميمات (Checkpoints) والـ Render والعروض بتفضل زي ما هي
+// ومبيتغيّرش فيها أي حاجة، وبتفضل ظاهرة للمدير والأدمن.
+// اسم المصمم / مصمم العرض المحفوظ جوه المشروع بيفضل ظاهر.
 // ======================================================
 
 router.delete(
@@ -1096,24 +1100,6 @@ router.delete(
                 });
             }
 
-            // حماية: لو المستخدم مرتبط بمشاريع، الحذف هيسيب مراجع يتيمة
-            const linkedProjects = await Project.countDocuments({
-                $or: [
-                    { createdBy: user._id },
-                    { assignedCoordinator: user._id },
-                    { assignedDesigner: user._id },
-                    { assignedPresenter: user._id },
-                ],
-            });
-
-            if (linkedProjects > 0 && req.query.force !== 'true') {
-                return res.status(409).json({
-                    success: false,
-                    message: `المستخدم مرتبط بـ ${linkedProjects} مشروع. أزل ارتباطاته أولًا أو استخدم الحذف الإجباري.`,
-                    linkedProjects,
-                });
-            }
-
             // 1) Firebase Auth (لو الحساب مش موجود نتجاهل الخطأ)
             if (user.firebaseUid) {
                 try {
@@ -1129,38 +1115,15 @@ router.delete(
                     .delete();
             }
 
-            // 3) فك الارتباط من المشاريع (في حالة force)
-            await Project.updateMany(
-                { assignedDesigner: user._id },
-                {
-                    $set: {
-                        assignedDesigner: null,
-                        assignedDesignerId: '',
-                        assignedDesignerName: '',
-                    },
-                }
-            );
-
-            await Project.updateMany(
-                { assignedPresenter: user._id },
-                {
-                    $set: {
-                        assignedPresenter: null,
-                        assignedPresenterId: '',
-                        assignedPresenterName: '',
-                    },
-                }
-            );
-
-            // 4) إشعاراته
+            // 3) إشعارات المستخدم نفسه
             await Notification.deleteMany({ recipient: user._id });
 
-            // 5) MongoDB
+            // 4) MongoDB
             await User.findByIdAndDelete(user._id);
 
             return res.status(200).json({
                 success: true,
-                message: 'تم حذف المستخدم نهائيًا.',
+                message: 'تم حذف الحساب. المشاريع والتصميمات والعروض لم تتأثر.',
                 userId: String(user._id),
             });
         } catch (error) {
