@@ -36,6 +36,10 @@ import {
 const MAX_BRIEF_SIZE = 4 * 1024 * 1024;
 const MAX_BRIEF_SIZE_LABEL = '4MB';
 
+// رسالة النجاح: تفضل ظاهرة ثانيتين ثم تختفي تدريجيًا على مدار ثانيتين
+const SUCCESS_VISIBLE_MS = 2000;
+const SUCCESS_FADE_MS = 2000;
+
 const EMPTY_FORM = {
     projectName: '',
     brief: '',
@@ -77,16 +81,15 @@ function isUrl(value) {
     return /^https?:\/\//i.test(String(value || '').trim());
 }
 
-// brief بقى رابط ملف، فمينفعش يتعرض كوصف إلا لو نص عادي (مش رابط).
+// الوصف: بدون اسم ملف البريف. لو مفيش وصف بيرجع فاضي ومبيتعرضش.
 function getProjectDescription(project) {
     const brief = project?.brief;
 
     return (
         project?.description ||
         project?.managerNotes ||
-        project?.briefName ||
         (brief && !isUrl(brief) ? brief : '') ||
-        'لا يوجد وصف للمشروع.'
+        ''
     );
 }
 
@@ -200,6 +203,7 @@ export default function ManagerDashboard() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
+    const [successFading, setSuccessFading] = useState(false);
     const [search, setSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
     const [showCreateModal, setShowCreateModal] = useState(false);
@@ -285,6 +289,36 @@ export default function ManagerDashboard() {
     useEffect(() => {
         loadData();
     }, [loadData]);
+
+
+    /* =====================================================
+       Success Toast Timer
+       - تظهر في نص الصفحة ثانيتين
+       - بعدها تختفي تدريجيًا على مدار ثانيتين
+       - العدّاد بيبدأ بعد ما التحميل يخلص
+    ===================================================== */
+
+    useEffect(() => {
+        if (!success || loading) {
+            return undefined;
+        }
+
+        setSuccessFading(false);
+
+        const fadeTimer = setTimeout(() => {
+            setSuccessFading(true);
+        }, SUCCESS_VISIBLE_MS);
+
+        const hideTimer = setTimeout(() => {
+            setSuccess('');
+            setSuccessFading(false);
+        }, SUCCESS_VISIBLE_MS + SUCCESS_FADE_MS);
+
+        return () => {
+            clearTimeout(fadeTimer);
+            clearTimeout(hideTimer);
+        };
+    }, [success, loading]);
 
 
     /* =====================================================
@@ -563,16 +597,6 @@ export default function ManagerDashboard() {
                     </div>
                 )}
 
-                {success && (
-                    <div className="alert success-alert">
-                        <span>✓</span>
-                        <div>{success}</div>
-                        <button type="button" onClick={() => setSuccess('')}>
-                            ×
-                        </button>
-                    </div>
-                )}
-
 
                 {/* Statistics */}
 
@@ -766,6 +790,7 @@ export default function ManagerDashboard() {
                                 const projectId = getId(project);
                                 const progress = getCheckpointProgress(project);
                                 const briefUrl = getBriefUrl(project);
+                                const description = getProjectDescription(project);
 
                                 return (
                                     <article
@@ -774,25 +799,29 @@ export default function ManagerDashboard() {
                                         onClick={() => openProject(projectId)}
                                     >
 
-                                        <div className="card-top">
+                                        {/* Status: مستطيل بعرض الكارت */}
+
+                                        <div
+                                            className={`status-badge ${getStatusClass(
+                                                project?.status
+                                            )}`}
+                                        >
+                                            {getStatusLabel(project?.status)}
+                                        </div>
+
+                                        <div className="title-row">
 
                                             <div className="project-icon">📁</div>
 
-                                            <span
-                                                className={`status-badge ${getStatusClass(
-                                                    project?.status
-                                                )}`}
-                                            >
-                                                {getStatusLabel(project?.status)}
-                                            </span>
+                                            <h3>{getProjectName(project)}</h3>
 
                                         </div>
 
-                                        <h3>{getProjectName(project)}</h3>
-
-                                        <p className="project-description">
-                                            {getProjectDescription(project)}
-                                        </p>
+                                        {description && (
+                                            <p className="project-description">
+                                                {description}
+                                            </p>
+                                        )}
 
                                         <div className="project-info">
 
@@ -857,6 +886,30 @@ export default function ManagerDashboard() {
                 </section>
 
             </main>
+
+
+            {/* Success Toast: في نص الصفحة وبيختفي تدريجيًا */}
+
+            {success && (
+                <div
+                    className={`success-toast ${
+                        successFading ? 'fading' : ''
+                    }`}
+                    role="status"
+                >
+                    <span>✓</span>
+                    <div>{success}</div>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setSuccess('');
+                            setSuccessFading(false);
+                        }}
+                    >
+                        ×
+                    </button>
+                </div>
+            )}
 
 
             {/* Create Project Modal */}
@@ -1145,18 +1198,53 @@ export default function ManagerDashboard() {
                     color: #9f1239;
                 }
 
-                .success-alert {
+                /* Success Toast (center of the page, fades out) */
+
+                .success-toast {
+                    position: fixed;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    z-index: 10000;
+                    width: min(560px, calc(100% - 40px));
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    padding: 13px 15px;
+                    border-radius: 12px;
                     background: #f0fdf4;
                     border: 1px solid #bbf7d0;
                     color: #166534;
+                    font-size: 12px;
+                    box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18);
+                    opacity: 1;
+                    transition: opacity ${SUCCESS_FADE_MS}ms ease;
                 }
 
-                /* Stats */
+                .success-toast > div {
+                    flex: 1;
+                }
+
+                .success-toast button {
+                    border: 0;
+                    background: transparent;
+                    color: inherit;
+                    cursor: pointer;
+                    font-size: 19px;
+                }
+
+                .success-toast.fading {
+                    opacity: 0;
+                    pointer-events: none;
+                }
+
+                /* Stats (5 cards on the same row, full width) */
 
                 .stats-grid {
                     display: grid;
-                    grid-template-columns: repeat(6, minmax(0, 1fr));
+                    grid-template-columns: repeat(5, minmax(0, 1fr));
                     gap: 13px;
+                    width: 100%;
                     margin-bottom: 20px;
                 }
 
@@ -1164,6 +1252,7 @@ export default function ManagerDashboard() {
                     display: flex;
                     align-items: center;
                     gap: 12px;
+                    min-width: 0;
                     background: #ffffff;
                     border: 1px solid #e8edf4;
                     border-radius: 15px;
@@ -1373,17 +1462,17 @@ export default function ManagerDashboard() {
                     box-shadow: 0 14px 30px rgba(15, 23, 42, 0.07);
                 }
 
-                .card-top {
+                .title-row {
                     display: flex;
-                    justify-content: space-between;
                     align-items: center;
                     gap: 10px;
-                    margin-bottom: 14px;
+                    margin-bottom: 10px;
                 }
 
                 .project-icon {
                     width: 40px;
                     height: 40px;
+                    flex-shrink: 0;
                     border-radius: 11px;
                     background: #f8fafc;
                     display: flex;
@@ -1392,13 +1481,19 @@ export default function ManagerDashboard() {
                     font-size: 19px;
                 }
 
+                /* Status: full-width rectangle */
+
                 .status-badge {
-                    display: inline-flex;
+                    display: flex;
                     align-items: center;
-                    border-radius: 999px;
-                    padding: 5px 9px;
-                    font-size: 8px;
+                    justify-content: center;
+                    width: 100%;
+                    margin-bottom: 14px;
+                    padding: 9px 12px;
+                    border-radius: 9px;
+                    font-size: 12px;
                     font-weight: 900;
+                    text-align: center;
                 }
 
                 .status-completed {
@@ -1422,7 +1517,8 @@ export default function ManagerDashboard() {
                 }
 
                 .project-card h3 {
-                    margin: 0 0 7px;
+                    min-width: 0;
+                    margin: 0;
                     color: #111827;
                     font-size: 15px;
                     font-weight: 900;
@@ -1519,13 +1615,15 @@ export default function ManagerDashboard() {
                     border-top: 1px solid #eef2f7;
                     padding-top: 12px;
                     margin-top: 13px;
-                    color: #64748b;
-                    font-size: 9px;
-                    font-weight: 800;
+                    color: #475569;
+                    font-size: 13px;
+                    font-weight: 900;
                 }
 
                 .card-footer b {
-                    font-size: 16px;
+                    font-size: 22px;
+                    font-weight: 900;
+                    line-height: 1;
                 }
 
                 /* Empty */
@@ -1737,7 +1835,12 @@ export default function ManagerDashboard() {
 
                 @media (max-width: 1200px) {
                     .stats-grid {
-                        grid-template-columns: repeat(3, minmax(0, 1fr));
+                        gap: 10px;
+                    }
+
+                    .stat-card {
+                        gap: 10px;
+                        padding: 14px 12px;
                     }
 
                     .projects-grid {
@@ -1761,6 +1864,25 @@ export default function ManagerDashboard() {
                         flex-wrap: wrap;
                     }
 
+                    .stats-grid {
+                        gap: 8px;
+                    }
+
+                    .stat-card {
+                        gap: 8px;
+                        padding: 12px 9px;
+                    }
+
+                    .stat-icon {
+                        width: 34px;
+                        height: 34px;
+                        font-size: 15px;
+                    }
+
+                    .stat-card strong {
+                        font-size: 18px;
+                    }
+
                     .quick-actions {
                         grid-template-columns: 1fr;
                     }
@@ -1782,6 +1904,10 @@ export default function ManagerDashboard() {
 
                     .stats-grid {
                         grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
+
+                    .stat-card:last-child:nth-child(odd) {
+                        grid-column: 1 / -1;
                     }
 
                     .projects-grid {
