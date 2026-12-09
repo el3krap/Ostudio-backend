@@ -950,7 +950,7 @@ export default function ManagerProjectDetails() {
                             className="delete-button"
                             onClick={() => setShowDeleteModal(true)}
                         >
-                            Done حذف المشروع
+                            حذف المشروع
                         </button>
 
                     </div>
