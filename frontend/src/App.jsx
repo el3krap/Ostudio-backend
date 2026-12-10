@@ -23,7 +23,6 @@ import AdminProjects from './pages/Admin/AdminProjects';
 // Manager
 // =========================
 import ManagerDashboard from './pages/Manager/ManagerDashboard';
-import ManagerProjects from './pages/Manager/ManagerProjects';
 import ManagerProjectDetails from './pages/Manager/ManagerProjectDetails';
 
 // =========================
@@ -103,9 +102,10 @@ function App() {
                     element={<ManagerDashboard />}
                 />
 
+                {/* الرابط القديم يحوّل على قسم المشاريع في الـ Dashboard */}
                 <Route
                     path="/manager/projects"
-                    element={<ManagerProjects />}
+                    element={<Navigate to="/manager/dashboard#projects" replace />}
                 />
 
                 <Route
