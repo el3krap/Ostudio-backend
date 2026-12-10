@@ -26,6 +26,11 @@ const loadPopulated = (id) =>
         .populate('assignedPresenter', 'name email role')
         .populate('assignedCoordinator', 'name email role');
 
+// بيدوّر على الـ checkpoint جوه المشروع
+const findCheckpoint = (project, checkpointId) =>
+    project.checkpoints.id(checkpointId) ||
+    project.checkpoints.find((c) => String(c.id || '') === String(checkpointId));
+
 // المنسق المسؤول أو منشئ المشروع أو الأدمن أو المدير
 router.param('projectId', async (req, res, next, projectId) => {
     try {
@@ -117,6 +122,79 @@ router.post('/projects/:projectId/checkpoints', async (req, res) => {
 
 
 // ------------------------------------------------------
+// تعديل اسم Checkpoint
+// PUT /api/workflow/projects/:projectId/checkpoints/:checkpointId
+// body: { title }
+// ------------------------------------------------------
+router.put('/projects/:projectId/checkpoints/:checkpointId', async (req, res) => {
+    try {
+        const project = req.project;
+        const { title } = req.body || {};
+
+        if (project.isDoneAll) {
+            return res.status(409).json({ success: false, message: 'Checkpoints are locked after rendering starts.' });
+        }
+
+        if (typeof title !== 'string' || !title.trim()) {
+            return res.status(400).json({ success: false, message: 'Checkpoint title is required.' });
+        }
+
+        const checkpoint = findCheckpoint(project, req.params.checkpointId);
+
+        if (!checkpoint) {
+            return res.status(404).json({ success: false, message: 'Checkpoint not found.' });
+        }
+
+        checkpoint.title = title.trim();
+
+        await project.save();
+
+        return res.status(200).json({
+            success: true,
+            checkpoint,
+            project: await loadPopulated(project._id),
+        });
+    } catch (error) {
+        console.error('Workflow update checkpoint error:', error);
+        return res.status(500).json({ success: false, message: 'Failed to update checkpoint.' });
+    }
+});
+
+
+// ------------------------------------------------------
+// حذف Checkpoint نهائيًا
+// DELETE /api/workflow/projects/:projectId/checkpoints/:checkpointId
+// ------------------------------------------------------
+router.delete('/projects/:projectId/checkpoints/:checkpointId', async (req, res) => {
+    try {
+        const project = req.project;
+
+        if (project.isDoneAll) {
+            return res.status(409).json({ success: false, message: 'Checkpoints are locked after rendering starts.' });
+        }
+
+        const checkpoint = findCheckpoint(project, req.params.checkpointId);
+
+        if (!checkpoint) {
+            return res.status(404).json({ success: false, message: 'Checkpoint not found.' });
+        }
+
+        project.checkpoints.pull(checkpoint._id);
+
+        await project.save();
+
+        return res.status(200).json({
+            success: true,
+            project: await loadPopulated(project._id),
+        });
+    } catch (error) {
+        console.error('Workflow delete checkpoint error:', error);
+        return res.status(500).json({ success: false, message: 'Failed to delete checkpoint.' });
+    }
+});
+
+
+// ------------------------------------------------------
 // Done / Edit على checkpoint
 // PUT /api/workflow/projects/:projectId/checkpoints/:checkpointId/review
 // body: { action: 'approve' | 'request_revision', revisionNote }
@@ -134,9 +212,7 @@ router.put('/projects/:projectId/checkpoints/:checkpointId/review', async (req, 
             return res.status(400).json({ success: false, message: 'Action must be approve or request_revision.' });
         }
 
-        const checkpoint =
-            project.checkpoints.id(req.params.checkpointId) ||
-            project.checkpoints.find((c) => String(c.id || '') === String(req.params.checkpointId));
+        const checkpoint = findCheckpoint(project, req.params.checkpointId);
 
         if (!checkpoint) {
             return res.status(404).json({ success: false, message: 'Checkpoint not found.' });

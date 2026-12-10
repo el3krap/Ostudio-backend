@@ -25,6 +25,14 @@ async function request(endpoint, body, method = 'PUT') {
 export const createCheckpoint = (projectId, body) =>
     request(`/workflow/projects/${projectId}/checkpoints`, body, 'POST');
 
+// تعديل اسم الـ Checkpoint
+export const updateCheckpoint = (projectId, checkpointId, body) =>
+    request(`/workflow/projects/${projectId}/checkpoints/${checkpointId}`, body, 'PUT');
+
+// حذف الـ Checkpoint نهائيًا
+export const deleteCheckpoint = (projectId, checkpointId) =>
+    request(`/workflow/projects/${projectId}/checkpoints/${checkpointId}`, null, 'DELETE');
+
 export const reviewCheckpoint = (projectId, checkpointId, action, revisionNote = '') =>
     request(`/workflow/projects/${projectId}/checkpoints/${checkpointId}/review`, { action, revisionNote });
 
