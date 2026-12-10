@@ -33,10 +33,20 @@ import {
 
 import {
     createCheckpoint,
+    updateCheckpoint,
+    deleteCheckpoint,
     reviewCheckpoint,
     startRender,
     finishProject
 } from '../../services/workflowService';
+
+/* =========================================================
+   Constants
+========================================================= */
+
+// رسالة النجاح: تظهر في منتصف الشاشة ثانية واحدة ثم تختفي تدريجيًا خلال ثانية
+const SUCCESS_VISIBLE_MS = 1000;
+const SUCCESS_FADE_MS = 1000;
 
 /* =========================================================
    Helpers
@@ -103,8 +113,20 @@ function isImageFile(url, name) {
     return pattern.test(String(name || '')) || pattern.test(String(url || ''));
 }
 
+/** يستخرج اسم الملف من الرابط (ويشيل الرقم الزمني اللي قبل الاسم). */
+function getFileNameFromUrl(url) {
+    try {
+        const clean = String(url || '').split('?')[0].split('#')[0];
+        const last = clean.substring(clean.lastIndexOf('/') + 1);
+
+        return decodeURIComponent(last).replace(/^\d{10,}-/, '');
+    } catch {
+        return '';
+    }
+}
+
 /**
- * يفصل رابط ملف الـ Brief عن نصه.
+ * يفصل رابط ملف الـ Brief عن نصه، ويرجّع اسم الملف للعرض.
  * الرابط قد يكون محفوظًا في briefFileUrl أو داخل brief نفسه.
  */
 function getBriefInfo(project) {
@@ -118,7 +140,16 @@ function getBriefInfo(project) {
         ? ''
         : (brief || (isUrl(project?.briefName) ? '' : project?.briefName) || '');
 
-    return { url, text };
+    const savedName =
+        project?.briefName && !isUrl(project.briefName)
+            ? project.briefName
+            : '';
+
+    const name = url
+        ? (savedName || getFileNameFromUrl(url) || 'فتح الملف')
+        : '';
+
+    return { url, text, name };
 }
 
 function getDesignerId(project) {
@@ -224,6 +255,7 @@ export default function ManagerProjectDetails() {
 
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
+    const [successFading, setSuccessFading] = useState(false);
 
     const [isEditing, setIsEditing] = useState(false);
 
@@ -241,6 +273,14 @@ export default function ManagerProjectDetails() {
     const [checkpointBusy, setCheckpointBusy] = useState('');
     const [revisionDrafts, setRevisionDrafts] = useState({});
     const [openEditId, setOpenEditId] = useState(null);
+
+    /* Checkpoint title edit / delete */
+
+    const [editingCpId, setEditingCpId] = useState(null);
+    const [editingCpTitle, setEditingCpTitle] = useState('');
+    const [cpSaving, setCpSaving] = useState(false);
+    const [cpToDelete, setCpToDelete] = useState(null);
+    const [cpDeleting, setCpDeleting] = useState(false);
 
     const [form, setForm] = useState({
         projectName: '',
@@ -370,6 +410,34 @@ export default function ManagerProjectDetails() {
         loadProject();
         loadDesigners();
     }, [loadProject, loadDesigners]);
+
+    /* =====================================================
+       Success Toast Timer
+       - تظهر في منتصف الشاشة ثانية واحدة
+       - بعدها تختفي تدريجيًا خلال ثانية واحدة
+    ===================================================== */
+
+    useEffect(() => {
+        if (!success) {
+            return undefined;
+        }
+
+        setSuccessFading(false);
+
+        const fadeTimer = setTimeout(() => {
+            setSuccessFading(true);
+        }, SUCCESS_VISIBLE_MS);
+
+        const hideTimer = setTimeout(() => {
+            setSuccess('');
+            setSuccessFading(false);
+        }, SUCCESS_VISIBLE_MS + SUCCESS_FADE_MS);
+
+        return () => {
+            clearTimeout(fadeTimer);
+            clearTimeout(hideTimer);
+        };
+    }, [success]);
 
     /* =====================================================
        Form
@@ -548,6 +616,91 @@ export default function ManagerProjectDetails() {
             setCheckpointBusy('');
         }
     };
+
+    /* ---------- Edit checkpoint title ---------- */
+
+    const startEditCheckpoint = (checkpoint) => {
+        setEditingCpId(getCheckpointId(checkpoint));
+        setEditingCpTitle(checkpoint?.title || '');
+        setError('');
+    };
+
+    const cancelEditCheckpoint = () => {
+        setEditingCpId(null);
+        setEditingCpTitle('');
+    };
+
+    const handleUpdateCheckpoint = async (event, checkpoint) => {
+        event.preventDefault();
+
+        const id = getCheckpointId(checkpoint);
+        const title = editingCpTitle.trim();
+
+        if (!id) {
+            setError('معرف الـ Checkpoint غير موجود.');
+            return;
+        }
+
+        if (!title) {
+            setError('اكتب اسم الـ Checkpoint.');
+            return;
+        }
+
+        if (title === (checkpoint?.title || '')) {
+            cancelEditCheckpoint();
+            return;
+        }
+
+        try {
+            setCpSaving(true);
+            setError('');
+            setSuccess('');
+
+            await updateCheckpoint(projectId, id, { title });
+
+            await loadProject(false);
+
+            cancelEditCheckpoint();
+            setSuccess('تم تعديل الـ Checkpoint.');
+        } catch (err) {
+            setError(err?.message || 'تعذر تعديل الـ Checkpoint.');
+        } finally {
+            setCpSaving(false);
+        }
+    };
+
+    /* ---------- Delete checkpoint ---------- */
+
+    const handleDeleteCheckpoint = async () => {
+        const id = getCheckpointId(cpToDelete);
+
+        if (!id) {
+            setCpToDelete(null);
+            setError('معرف الـ Checkpoint غير موجود.');
+            return;
+        }
+
+        try {
+            setCpDeleting(true);
+            setError('');
+            setSuccess('');
+
+            await deleteCheckpoint(projectId, id);
+
+            setCpToDelete(null);
+
+            await loadProject(false);
+
+            setSuccess('تم حذف الـ Checkpoint نهائيًا.');
+        } catch (err) {
+            setCpToDelete(null);
+            setError(err?.message || 'تعذر حذف الـ Checkpoint.');
+        } finally {
+            setCpDeleting(false);
+        }
+    };
+
+    /* ---------- Review ---------- */
 
     const handleCheckpointReview = async (checkpoint, action) => {
         const id = getCheckpointId(checkpoint);
@@ -935,43 +1088,19 @@ export default function ManagerProjectDetails() {
                                 {project.projectName || project.name || 'مشروع بدون اسم'}
                             </h1>
 
-                            <span className="project-id">
-                                ID: {getId(project) || '—'}
-                            </span>
-
                         </div>
-
-                    </div>
-
-                    <div className="header-actions">
-
-                        <button
-                            type="button"
-                            className="delete-button"
-                            onClick={() => setShowDeleteModal(true)}
-                        >
-                            حذف المشروع
-                        </button>
 
                     </div>
 
                 </section>
 
-                {/* Alerts */}
+                {/* Error Alert */}
 
                 {error && (
                     <div className="alert error-alert">
                         <span>⚠️</span>
                         <span>{error}</span>
                         <button type="button" onClick={() => setError('')}>×</button>
-                    </div>
-                )}
-
-                {success && (
-                    <div className="alert success-alert">
-                        <span>✓</span>
-                        <span>{success}</span>
-                        <button type="button" onClick={() => setSuccess('')}>×</button>
                     </div>
                 )}
 
@@ -990,19 +1119,31 @@ export default function ManagerProjectDetails() {
 
                             </div>
 
-                            {!isEditing && (
+                            <div className="card-header-actions">
+
+                                {!isEditing && (
+                                    <button
+                                        type="button"
+                                        className="edit-button"
+                                        onClick={() => {
+                                            setError('');
+                                            setSuccess('');
+                                            setIsEditing(true);
+                                        }}
+                                    >
+                                        ✏️ تعديل
+                                    </button>
+                                )}
+
                                 <button
                                     type="button"
-                                    className="edit-button"
-                                    onClick={() => {
-                                        setError('');
-                                        setSuccess('');
-                                        setIsEditing(true);
-                                    }}
+                                    className="delete-button"
+                                    onClick={() => setShowDeleteModal(true)}
                                 >
-                                    ✏️ تعديل
+                                    حذف المشروع
                                 </button>
-                            )}
+
+                            </div>
 
                         </div>
 
@@ -1217,10 +1358,10 @@ export default function ManagerProjectDetails() {
                                             target="_blank"
                                             rel="noopener noreferrer"
                                             className="brief-link"
-                                            dir="ltr"
-                                            title={briefInfo.url}
+                                            dir="auto"
+                                            title={briefInfo.name}
                                         >
-                                            {briefInfo.url}
+                                            📎 {briefInfo.name}
                                         </a>
                                     ) : (
                                         !briefInfo.text && <strong>غير محدد</strong>
@@ -1401,7 +1542,7 @@ export default function ManagerProjectDetails() {
                         <div>
                             <h2>Checkpoints</h2>
                             <p>
-                                
+
                             </p>
                         </div>
 
@@ -1484,6 +1625,7 @@ export default function ManagerProjectDetails() {
                                     const busy = checkpointBusy === String(id);
                                     const canReview = Boolean(file.url) && !approved && !renderStarted;
                                     const editOpen = openEditId === id && id !== null;
+                                    const titleEditing = editingCpId === id && id !== null;
 
                                     return (
                                         <div
@@ -1497,17 +1639,84 @@ export default function ManagerProjectDetails() {
 
                                                 <span className="cp-index">{index + 1}</span>
 
-                                                <strong dir="auto">
-                                                    {checkpoint.title || `Checkpoint ${index + 1}`}
-                                                </strong>
+                                                {titleEditing ? (
+                                                    <form
+                                                        className="cp-title-edit"
+                                                        onSubmit={(event) =>
+                                                            handleUpdateCheckpoint(event, checkpoint)
+                                                        }
+                                                    >
+                                                        <input
+                                                            type="text"
+                                                            value={editingCpTitle}
+                                                            onChange={(event) =>
+                                                                setEditingCpTitle(event.target.value)
+                                                            }
+                                                            dir="auto"
+                                                            autoFocus
+                                                            disabled={cpSaving}
+                                                        />
+
+                                                        <div className="cp-title-edit-actions">
+
+                                                            <button
+                                                                type="submit"
+                                                                className="cp-mini save"
+                                                                disabled={cpSaving || !editingCpTitle.trim()}
+                                                            >
+                                                                {cpSaving ? 'جاري الحفظ...' : 'حفظ'}
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                className="cp-mini edit"
+                                                                onClick={cancelEditCheckpoint}
+                                                                disabled={cpSaving}
+                                                            >
+                                                                إلغاء
+                                                            </button>
+
+                                                        </div>
+                                                    </form>
+                                                ) : (
+                                                    <strong dir="auto">
+                                                        {checkpoint.title || `Checkpoint ${index + 1}`}
+                                                    </strong>
+                                                )}
 
                                                 {checkpoint.description && (
                                                     <small dir="auto">{checkpoint.description}</small>
                                                 )}
 
-                                                <span className={`cp-state ${state}`}>
-                                                    {CHECKPOINT_STATE_LABELS[state]}
-                                                </span>
+                                                <div className="cp-state-row">
+
+                                                    <span className={`cp-state ${state}`}>
+                                                        {CHECKPOINT_STATE_LABELS[state]}
+                                                    </span>
+
+                                                    {!titleEditing && (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                className="cp-mini edit"
+                                                                onClick={() => startEditCheckpoint(checkpoint)}
+                                                                disabled={!id || cpSaving}
+                                                            >
+                                                                تعديل
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                className="cp-mini delete"
+                                                                onClick={() => setCpToDelete(checkpoint)}
+                                                                disabled={!id || cpSaving}
+                                                            >
+                                                                حذف
+                                                            </button>
+                                                        </>
+                                                    )}
+
+                                                </div>
 
                                             </div>
 
@@ -1736,9 +1945,9 @@ export default function ManagerProjectDetails() {
                                     <span>Presentation</span>
                                     <strong>Presentation File</strong>
                                 </div>
-                                <em className={`file-status ${project.isPresentationApproved ? 'ok' : ''}`}>
-                                    {project.isPresentationApproved ? '✓ معتمد' : 'غير معتمد'}
-                                </em>
+                                {project.isPresentationApproved && (
+                                    <em className="file-status ok">✓ معتمد</em>
+                                )}
                             </div>
 
                             <div className="file-field-body">
@@ -1793,6 +2002,29 @@ export default function ManagerProjectDetails() {
                 </section>
 
             </main>
+
+            {/* =====================================================
+                Success Toast: منتصف الشاشة وبيختفي تدريجيًا
+            ===================================================== */}
+
+            {success && (
+                <div
+                    className={`success-toast ${successFading ? 'fading' : ''}`}
+                    role="status"
+                >
+                    <span>✓</span>
+                    <div>{success}</div>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setSuccess('');
+                            setSuccessFading(false);
+                        }}
+                    >
+                        ×
+                    </button>
+                </div>
+            )}
 
             {/* =====================================================
                 Designer Modal
@@ -1945,7 +2177,7 @@ export default function ManagerProjectDetails() {
             )}
 
             {/* =====================================================
-                Delete Modal
+                Delete Project Modal
             ===================================================== */}
 
             {showDeleteModal && (
@@ -1998,6 +2230,56 @@ export default function ManagerProjectDetails() {
                 </div>
             )}
 
+            {/* =====================================================
+                Delete Checkpoint Confirm Modal
+            ===================================================== */}
+
+            {cpToDelete && (
+                <div
+                    className="modal-overlay"
+                    onMouseDown={() => {
+                        if (!cpDeleting) setCpToDelete(null);
+                    }}
+                >
+
+                    <div
+                        className="modal delete-modal"
+                        onMouseDown={(event) => event.stopPropagation()}
+                    >
+
+                        <h2>هل تريد حذفها نهائيا؟</h2>
+
+                        <p dir="auto">
+                            {cpToDelete.title || 'Checkpoint'}
+                        </p>
+
+                        <div className="modal-actions center">
+
+                            <button
+                                type="button"
+                                className="danger-button"
+                                disabled={cpDeleting}
+                                onClick={handleDeleteCheckpoint}
+                            >
+                                {cpDeleting ? 'جاري الحذف...' : 'نعم'}
+                            </button>
+
+                            <button
+                                type="button"
+                                className="cancel-button"
+                                disabled={cpDeleting}
+                                onClick={() => setCpToDelete(null)}
+                            >
+                                لا
+                            </button>
+
+                        </div>
+
+                    </div>
+
+                </div>
+            )}
+
             <style>{`
 
                 * { box-sizing: border-box; }
@@ -2029,17 +2311,17 @@ export default function ManagerProjectDetails() {
                     gap: 8px;
                     border: none;
                     background: transparent;
-                    color: #64748b;
+                    color: #475569;
                     padding: 4px 0;
                     cursor: pointer;
                     font-family: inherit;
-                    font-size: 13px;
-                    font-weight: 800;
+                    font-size: 16px;
+                    font-weight: 900;
                 }
 
                 .back-button:hover { color: #111827; }
 
-                .back-button span:last-child { font-size: 17px; line-height: 1; }
+                .back-button span:last-child { font-size: 21px; line-height: 1; font-weight: 900; }
 
                 .details-header {
                     display: flex;
@@ -2074,21 +2356,11 @@ export default function ManagerProjectDetails() {
                     letter-spacing: -0.5px;
                 }
 
-                .project-id {
-                    direction: ltr;
-                    display: block;
-                    color: #94a3b8;
-                    font-family: monospace;
-                    font-size: 10px;
-                }
-
-                .header-actions { display: flex; align-items: center; gap: 10px; }
-
                 .delete-button {
-                    min-height: 43px;
-                    padding: 0 15px;
+                    min-height: 39px;
+                    padding: 0 13px;
                     border: 1px solid #fecdd3;
-                    border-radius: 11px;
+                    border-radius: 10px;
                     background: #fff1f2;
                     color: #be123c;
                     font-family: inherit;
@@ -2120,7 +2392,45 @@ export default function ManagerProjectDetails() {
                 }
 
                 .error-alert { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
-                .success-alert { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+
+                /* Success Toast (center of the screen, fades out) */
+
+                .success-toast {
+                    position: fixed;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    z-index: 10000;
+                    width: min(560px, calc(100% - 40px));
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    padding: 14px 16px;
+                    border-radius: 12px;
+                    background: #f0fdf4;
+                    border: 1px solid #bbf7d0;
+                    color: #166534;
+                    font-size: 13px;
+                    font-weight: 700;
+                    box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18);
+                    opacity: 1;
+                    transition: opacity ${SUCCESS_FADE_MS}ms ease;
+                }
+
+                .success-toast > div { flex: 1; }
+
+                .success-toast button {
+                    border: none;
+                    background: transparent;
+                    color: inherit;
+                    font-size: 20px;
+                    cursor: pointer;
+                }
+
+                .success-toast.fading {
+                    opacity: 0;
+                    pointer-events: none;
+                }
 
                 .details-grid {
                     display: grid;
@@ -2152,6 +2462,13 @@ export default function ManagerProjectDetails() {
                 .card-header h2 { margin: 0 0 5px; font-size: 20px; font-weight: 900; }
 
                 .card-header p { margin: 0; color: #64748b; font-size: 12px; line-height: 1.7; }
+
+                .card-header-actions {
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    flex-wrap: wrap;
+                }
 
                 .edit-button {
                     min-height: 39px;
@@ -2217,7 +2534,7 @@ export default function ManagerProjectDetails() {
                     overflow: hidden;
                     text-overflow: ellipsis;
                     white-space: nowrap;
-                    text-align: left;
+                    text-align: right;
                     color: #1d4ed8;
                     font-size: 13px;
                     font-weight: 700;
@@ -2607,8 +2924,18 @@ export default function ManagerProjectDetails() {
 
                 .cp-title-box small { color: #64748b; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 
-                .cp-state {
+                /* State pill + small edit / delete buttons beside it */
+
+                .cp-state-row {
+                    width: 100%;
                     margin-top: auto;
+                    display: flex;
+                    align-items: center;
+                    flex-wrap: wrap;
+                    gap: 6px;
+                }
+
+                .cp-state {
                     padding: 5px 9px;
                     border-radius: 999px;
                     font-size: 10px;
@@ -2619,6 +2946,56 @@ export default function ManagerProjectDetails() {
                 .cp-state.review { background: #dbeafe; color: #1d4ed8; }
                 .cp-state.revision { background: #fef3c7; color: #92400e; }
                 .cp-state.approved { background: #dcfce7; color: #166534; }
+
+                .cp-mini {
+                    min-height: 26px;
+                    padding: 0 10px;
+                    border-radius: 999px;
+                    font-family: inherit;
+                    font-size: 10px;
+                    font-weight: 900;
+                    cursor: pointer;
+                    transition: background 0.15s ease;
+                }
+
+                .cp-mini.edit { border: 1px solid #cbd5e1; background: #ffffff; color: #334155; }
+                .cp-mini.edit:hover:not(:disabled) { background: #f1f5f9; }
+
+                .cp-mini.delete { border: 1px solid #fecdd3; background: #fff1f2; color: #be123c; }
+                .cp-mini.delete:hover:not(:disabled) { background: #ffe4e6; }
+
+                .cp-mini.save { border: 1px solid #111827; background: #111827; color: #ffffff; }
+
+                .cp-mini:disabled { opacity: 0.5; cursor: not-allowed; }
+
+                /* Inline title edit */
+
+                .cp-title-edit {
+                    width: 100%;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 7px;
+                }
+
+                .cp-title-edit input {
+                    width: 100%;
+                    min-height: 38px;
+                    padding: 0 10px;
+                    border: 1px solid #cbd5e1;
+                    border-radius: 9px;
+                    background: #ffffff;
+                    color: #1e293b;
+                    font-family: inherit;
+                    font-size: 13px;
+                    outline: none;
+                }
+
+                .cp-title-edit input:focus {
+                    border-color: #64748b;
+                    box-shadow: 0 0 0 3px rgba(100, 116, 139, 0.1);
+                }
+
+                .cp-title-edit-actions { display: flex; gap: 6px; }
 
                 .cp-design-box {
                     position: relative;
@@ -3025,6 +3402,7 @@ export default function ManagerProjectDetails() {
                     color: #64748b;
                     font-size: 12px;
                     line-height: 1.8;
+                    overflow-wrap: anywhere;
                 }
 
                 /* Responsive */
@@ -3051,7 +3429,6 @@ export default function ManagerProjectDetails() {
                     }
 
                     .details-header { flex-direction: column; }
-                    .header-actions { width: 100%; }
                     .title-row h1 { font-size: 24px; }
 
                     .details-content,
@@ -3078,8 +3455,7 @@ export default function ManagerProjectDetails() {
                     .cp-card,
                     .side-card { padding: 17px; }
 
-                    .header-actions { flex-direction: column; align-items: stretch; }
-                    .delete-button { width: 100%; }
+                    .card-header { flex-wrap: wrap; }
                     .start-render-button { width: 100%; }
                 }
 
