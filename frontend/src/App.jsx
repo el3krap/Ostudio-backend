@@ -36,7 +36,6 @@ import AccountManagerProjectDetails from './pages/AccountManager/AccountManagerP
 // =========================
 import CoordinatorDashboard from './pages/Coordinator/CoordinatorDashboard';
 import CoordinatorProjectDetails from './pages/Coordinator/CoordinatorProjectDetails';
-import CoordinatorAssignments from './pages/Coordinator/CoordinatorAssignments';
 
 // =========================
 // Designer
@@ -145,9 +144,10 @@ function App() {
                     element={<CoordinatorProjectDetails />}
                 />
 
+                {/* الرابط القديم لصفحة التعيينات: التعيين بقى جوه تفاصيل المشروع */}
                 <Route
                     path="/coordinator/projects/:projectId/assignments"
-                    element={<CoordinatorAssignments />}
+                    element={<Navigate to=".." relative="path" replace />}
                 />
 
 

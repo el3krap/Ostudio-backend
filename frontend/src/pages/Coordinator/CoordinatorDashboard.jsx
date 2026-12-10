@@ -1,4 +1,3 @@
-// frontend/src/pages/Coordinator/CoordinatorDashboard.jsx
 
 import React, {
     useCallback,
@@ -29,7 +28,6 @@ import {
    Constants
 ========================================================= */
 
-// الحد الأقصى لحجم ملف البريف (لازم يطابق حد الـ backend).
 const MAX_BRIEF_SIZE = 4 * 1024 * 1024;
 const MAX_BRIEF_SIZE_LABEL = '4MB';
 
@@ -70,7 +68,6 @@ function isUrl(value) {
     return /^https?:\/\//i.test(String(value || '').trim());
 }
 
-// الوصف: بدون اسم ملف البريف. لو مفيش وصف بيرجع فاضي ومبيتعرضش.
 function getProjectDescription(project) {
     const brief = project?.brief;
 
@@ -82,7 +79,6 @@ function getProjectDescription(project) {
     );
 }
 
-// رابط البريف (بيرجع فاضي لو القيمة مش رابط حقيقي).
 function getBriefUrl(project) {
     const value = String(
         project?.briefFileUrl ||
@@ -202,17 +198,13 @@ export default function CoordinatorDashboard() {
     /* Create Project Modal */
 
     const [showCreateModal, setShowCreateModal] = useState(false);
-
     const [creatingProject, setCreatingProject] = useState(false);
-
     const [formData, setFormData] = useState(EMPTY_FORM);
-
     const [briefFile, setBriefFile] = useState(null);
 
     /* Coordinators */
 
     const [coordinators, setCoordinators] = useState([]);
-
     const [coordinatorsLoading, setCoordinatorsLoading] = useState(false);
 
     /* =====================================================
@@ -383,7 +375,6 @@ export default function CoordinatorDashboard() {
 
     /* =====================================================
        Handle Brief File
-       أي نوع ملف مسموح، مع حد أقصى للحجم فقط
     ===================================================== */
 
     const handleBriefFileChange = (event) => {
@@ -588,12 +579,6 @@ export default function CoordinatorDashboard() {
         navigate(`/coordinator/projects/${projectId}`);
     };
 
-    const openAssignments = (projectId) => {
-        if (!projectId) return;
-
-        navigate(`/coordinator/projects/${projectId}/assignments`);
-    };
-
     /* =====================================================
        Logout
     ===================================================== */
@@ -651,8 +636,6 @@ export default function CoordinatorDashboard() {
 
             <main className="dashboard-container">
 
-                {/* Header */}
-
                 <section className="page-header">
 
                     <div className="header-actions">
@@ -680,7 +663,6 @@ export default function CoordinatorDashboard() {
 
                 </section>
 
-
                 {/* Alerts */}
 
                 {error && (
@@ -692,7 +674,6 @@ export default function CoordinatorDashboard() {
                         </button>
                     </div>
                 )}
-
 
                 {/* Statistics */}
 
@@ -740,7 +721,6 @@ export default function CoordinatorDashboard() {
 
                 </section>
 
-
                 {/* Projects Section */}
 
                 <section className="projects-section">
@@ -759,7 +739,6 @@ export default function CoordinatorDashboard() {
                         </span>
 
                     </div>
-
 
                     {/* Filters */}
 
@@ -824,7 +803,6 @@ export default function CoordinatorDashboard() {
 
                     </div>
 
-
                     {/* Project Cards */}
 
                     {filteredProjects.length === 0 ? (
@@ -867,8 +845,6 @@ export default function CoordinatorDashboard() {
                                         className="project-card"
                                         onClick={() => openProject(projectId)}
                                     >
-
-                                        {/* Status: مستطيل بعرض الكارت */}
 
                                         <div
                                             className={`status-badge ${
@@ -946,18 +922,6 @@ export default function CoordinatorDashboard() {
 
                                         <div className="card-bottom">
 
-                                            <button
-                                                type="button"
-                                                className="assignment-button"
-                                                disabled={!projectId}
-                                                onClick={(event) => {
-                                                    event.stopPropagation();
-                                                    openAssignments(projectId);
-                                                }}
-                                            >
-                                                التعيينات
-                                            </button>
-
                                             <div className="card-footer">
                                                 <span>فتح التفاصيل</span>
                                                 <b>←</b>
@@ -975,7 +939,6 @@ export default function CoordinatorDashboard() {
                 </section>
 
             </main>
-
 
             {/* Create Project Modal */}
 
@@ -1048,7 +1011,6 @@ export default function CoordinatorDashboard() {
                                     <strong>Brief</strong>
                                 </label>
 
-                                {/* مفيش accept، يعني أي نوع ملف مقبول */}
                                 <input
                                     id="briefFile"
                                     type="file"
@@ -1233,7 +1195,6 @@ export default function CoordinatorDashboard() {
                 </div>
             )}
 
-
             <style>{`
 
                 * {
@@ -1336,7 +1297,7 @@ export default function CoordinatorDashboard() {
                     color: #9f1239;
                 }
 
-                /* Stats (5 cards on the same row, full width) */
+                /* Stats */
 
                 .stats-grid {
                     display: grid;
@@ -1540,7 +1501,7 @@ export default function CoordinatorDashboard() {
                     font-size: 19px;
                 }
 
-                /* Status: full-width rectangle */
+                /* Status */
 
                 .status-badge {
                     display: flex;
@@ -1614,8 +1575,13 @@ export default function CoordinatorDashboard() {
                     font-size: 10px;
                 }
 
-                .assignment-row strong.assigned { color: #475569; }
-                .assignment-row strong.not-assigned { color: #94a3b8; }
+                .assignment-row strong.assigned {
+                    color: #475569;
+                }
+
+                .assignment-row strong.not-assigned {
+                    color: #94a3b8;
+                }
 
                 .project-info {
                     display: grid;
@@ -1657,24 +1623,6 @@ export default function CoordinatorDashboard() {
 
                 .card-bottom {
                     margin-top: auto;
-                }
-
-                .assignment-button {
-                    width: 100%;
-                    margin-top: 13px;
-                    padding: 9px 12px;
-                    border: 1px solid #e2e8f0;
-                    border-radius: 9px;
-                    background: #ffffff;
-                    color: #334155;
-                    cursor: pointer;
-                    font-family: inherit;
-                    font-size: 10px;
-                    font-weight: 900;
-                }
-
-                .assignment-button:hover:not(:disabled) {
-                    background: #f8fafc;
                 }
 
                 .card-footer {
