@@ -1,6 +1,6 @@
 // frontend/src/services/coordinatorService.js
 
-import { auth } from '../firebase';
+import { getCurrentIdToken } from './authService';
 
 /* =========================================================
    Configuration
@@ -12,21 +12,13 @@ const API_BASE_URL =
 
 /* =========================================================
    Authentication Token
+   (بتستنى Firebase يسترجع الجلسة قبل ما تجيب التوكن)
 ========================================================= */
 
 async function getAuthToken(
     forceRefresh = false
 ) {
-    const currentUser =
-        auth.currentUser;
-
-    if (!currentUser) {
-        throw new Error(
-            'لا يوجد مستخدم مسجل الدخول.'
-        );
-    }
-
-    return currentUser.getIdToken(
+    return getCurrentIdToken(
         forceRefresh
     );
 }
@@ -75,7 +67,12 @@ async function coordinatorRequest(
             data?.error ||
             `Request failed with status ${response.status}`;
 
-        throw new Error(message);
+        const error = new Error(message);
+
+        error.status = response.status;
+        error.data = data;
+
+        throw error;
     }
 
     return data;
@@ -1005,11 +1002,16 @@ async function uploadProjectBrief(file) {
     }
 
     if (!response.ok || !data?.url) {
-        throw new Error(
+        const error = new Error(
             data?.message ||
             data?.error ||
             `فشل رفع ملف Brief (HTTP ${response.status}).`
         );
+
+        error.status = response.status;
+        error.data = data;
+
+        throw error;
     }
 
     return {

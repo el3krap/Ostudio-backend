@@ -1,4 +1,3 @@
-
 import {
     createUserWithEmailAndPassword,
     signInWithEmailAndPassword,
@@ -40,39 +39,81 @@ const REQUESTABLE_ROLES = [
 const ACTIVE_STATUSES = ['active', 'approved'];
 
 // ======================================================
+// Firebase Auth Ready
+//
+// بعد أي refresh، Firebase بياخد لحظة عشان يسترجع الجلسة.
+// قبل كده auth.currentUser بيبقى null حتى لو المستخدم مسجل دخول.
+// أي طلب لازم يستنى الدالة دي قبل ما يقرأ المستخدم أو التوكن.
+// ======================================================
+
+let authReadyPromise = null;
+
+/**
+ * Resolves once Firebase has finished restoring the persisted session
+ * (whether or not a user is signed in). The result is cached, so every
+ * caller shares the same single listener.
+ */
+function waitForAuthReady() {
+    if (!authReadyPromise) {
+        authReadyPromise = new Promise((resolve, reject) => {
+            let unsubscribe = () => {};
+
+            unsubscribe = onAuthStateChanged(
+                auth,
+                () => {
+                    unsubscribe();
+                    resolve();
+                },
+                (error) => {
+                    unsubscribe();
+                    authReadyPromise = null;
+                    reject(error);
+                }
+            );
+        });
+    }
+
+    return authReadyPromise;
+}
+
+/**
+ * Returns the signed-in Firebase user, waiting for the session
+ * restore first. Returns null if nobody is signed in.
+ * Use this in services instead of reading auth.currentUser directly.
+ */
+async function getAuthenticatedUser() {
+    await waitForAuthReady();
+
+    return auth.currentUser || null;
+}
+
+/**
+ * Same as getAuthenticatedUser, but throws a 401 error when there is
+ * no signed-in user (pages treat status 401 as "go to login").
+ */
+async function requireFirebaseUser() {
+    const firebaseUser = await getAuthenticatedUser();
+
+    if (!firebaseUser) {
+        const error = new Error(
+            'لا يوجد مستخدم مسجل الدخول. سجّل الدخول مرة أخرى.'
+        );
+
+        error.status = 401;
+        error.code = 'auth/no-current-user';
+
+        throw error;
+    }
+
+    return firebaseUser;
+}
+
+// ======================================================
 // Firebase ID Token
 // ======================================================
 
-/**
- * Wait until Firebase has restored the persisted authentication state.
- * onAuthStateChanged fires after the initial auth state has been resolved,
- * including when the result is that no user is signed in.
- */
-function waitForFirebaseAuthState() {
-    return new Promise((resolve, reject) => {
-        let unsubscribe = () => {};
-
-        unsubscribe = onAuthStateChanged(
-            auth,
-            (firebaseUser) => {
-                unsubscribe();
-                resolve(firebaseUser);
-            },
-            (error) => {
-                unsubscribe();
-                reject(error);
-            }
-        );
-    });
-}
-
 async function getFirebaseIdToken(forceRefresh = false) {
-    // Do not read auth.currentUser before Firebase finishes restoring the session.
-    const firebaseUser = await waitForFirebaseAuthState();
-
-    if (!firebaseUser) {
-        throw new Error('لا يوجد مستخدم مسجل الدخول. سجّل الدخول مرة أخرى.');
-    }
+    const firebaseUser = await requireFirebaseUser();
 
     return firebaseUser.getIdToken(forceRefresh);
 }
@@ -409,6 +450,8 @@ async function logoutUser() {
 // Current User Helpers
 // ======================================================
 
+// ملاحظة: بعد الـ refresh مباشرة ممكن ترجع null لحد ما Firebase يجهز.
+// استخدم getAuthenticatedUser() لو محتاج تستنى.
 function getCurrentFirebaseUser() {
     return auth.currentUser || null;
 }
@@ -417,8 +460,7 @@ function getCurrentUser() {
     return getStoredUser();
 }
 
-function isAuthenticated() {
-    const firebaseUser = auth.currentUser;
+function checkAuthenticated(firebaseUser) {
     const storedUser = getStoredUser();
 
     return Boolean(
@@ -428,6 +470,18 @@ function isAuthenticated() {
         storedUser.role &&
         ACTIVE_STATUSES.includes(storedUser.status)
     );
+}
+
+// نسخة فورية (قد تكون false بعد الـ refresh مباشرة)
+function isAuthenticated() {
+    return checkAuthenticated(auth.currentUser);
+}
+
+// نسخة بتستنى Firebase يجهز، استخدمها بعد الـ refresh
+async function isAuthenticatedAsync() {
+    const firebaseUser = await getAuthenticatedUser();
+
+    return checkAuthenticated(firebaseUser);
 }
 
 async function getCurrentIdToken(forceRefresh = false) {
@@ -440,7 +494,7 @@ async function getCurrentIdToken(forceRefresh = false) {
 // ======================================================
 
 async function refreshCurrentUser() {
-    const firebaseUser = auth.currentUser;
+    const firebaseUser = await getAuthenticatedUser();
 
     if (!firebaseUser) {
         clearStoredSession();
@@ -516,6 +570,9 @@ async function syncUserWithBackend() {
 
 export {
     backendRequest,
+    waitForAuthReady,
+    getAuthenticatedUser,
+    requireFirebaseUser,
     getFirebaseIdToken,
     getCurrentIdToken,
     syncUserWithBackend,
@@ -528,6 +585,7 @@ export {
     getStoredUser,
     clearStoredSession,
     isAuthenticated,
+    isAuthenticatedAsync,
     subscribeToAuthState,
     isAdmin,
     isManager,
@@ -545,8 +603,10 @@ export default {
     logoutUser,
     getCurrentUser,
     getCurrentFirebaseUser,
+    getAuthenticatedUser,
     getCurrentIdToken,
     isAuthenticated,
+    isAuthenticatedAsync,
     subscribeToAuthState,
     refreshCurrentUser
 };
