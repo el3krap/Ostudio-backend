@@ -656,14 +656,6 @@ export default function CoordinatorDashboard() {
 
                 <section className="dashboard-header">
 
-                    <div className="header-content">
-
-                        <h1>لوحة التحكم</h1>
-
-                        <p>
-                            إدارة المشاريع ومتابعة التعيينات وحالة التنفيذ.
-                        </p>
-                    </div>
 
                     <div className="header-actions">
 

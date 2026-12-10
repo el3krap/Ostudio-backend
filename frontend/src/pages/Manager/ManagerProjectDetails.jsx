@@ -232,7 +232,7 @@ const CHECKPOINT_STATE_LABELS = {
     approved: 'Done ✓',
     revision: 'تعديل مطلوب',
     review: 'بانتظار مراجعتك',
-    waiting: 'بانتظار المصمم'
+    waiting: 'جاري التجهيز'
 };
 
 /* =========================================================
@@ -1131,7 +1131,7 @@ export default function ManagerProjectDetails() {
                                             setIsEditing(true);
                                         }}
                                     >
-                                        ✏️ تعديل
+                                        تعديل
                                     </button>
                                 )}
 
