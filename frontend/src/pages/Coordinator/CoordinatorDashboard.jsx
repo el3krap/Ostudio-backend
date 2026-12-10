@@ -70,16 +70,15 @@ function isUrl(value) {
     return /^https?:\/\//i.test(String(value || '').trim());
 }
 
-// brief بقى رابط ملف، فمينفعش يتعرض كوصف إلا لو نص عادي (مش رابط).
+// الوصف: بدون اسم ملف البريف. لو مفيش وصف بيرجع فاضي ومبيتعرضش.
 function getProjectDescription(project) {
     const brief = project?.brief;
 
     return (
         project?.description ||
         project?.managerNotes ||
-        project?.briefName ||
         (brief && !isUrl(brief) ? brief : '') ||
-        'لا يوجد وصف للمشروع.'
+        ''
     );
 }
 
@@ -652,21 +651,11 @@ export default function CoordinatorDashboard() {
 
             <main className="dashboard-container">
 
-                {/* HEADER */}
+                {/* Header */}
 
-                <section className="dashboard-header">
-
+                <section className="page-header">
 
                     <div className="header-actions">
-
-                        <button
-                            type="button"
-                            className="create-project-button"
-                            onClick={openCreateModal}
-                        >
-                            <span>＋</span>
-                            مشروع جديد
-                        </button>
 
                         <button
                             type="button"
@@ -679,36 +668,38 @@ export default function CoordinatorDashboard() {
                                 : 'تحديث'}
                         </button>
 
+                        <button
+                            type="button"
+                            className="create-button"
+                            onClick={openCreateModal}
+                        >
+                            + مشروع جديد
+                        </button>
+
                     </div>
 
                 </section>
 
-                {/* ERROR */}
+
+                {/* Alerts */}
 
                 {error && (
-                    <div className="error-banner">
-
-                        <div>
-                            <strong>حدث خطأ</strong>
-                            <span>{error}</span>
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={() => setError('')}
-                        >
-                            إغلاق
+                    <div className="alert error-alert">
+                        <span>⚠️</span>
+                        <div>{error}</div>
+                        <button type="button" onClick={() => setError('')}>
+                            ×
                         </button>
-
                     </div>
                 )}
 
-                {/* STATISTICS */}
+
+                {/* Statistics */}
 
                 <section className="stats-grid">
 
                     <div className="stat-card">
-                        <div className="stat-icon total">📁</div>
+                        <div className="stat-icon">📁</div>
                         <div>
                             <span>إجمالي المشاريع</span>
                             <strong>{stats.total}</strong>
@@ -716,7 +707,7 @@ export default function CoordinatorDashboard() {
                     </div>
 
                     <div className="stat-card">
-                        <div className="stat-icon progress">🔄</div>
+                        <div className="stat-icon">🔄</div>
                         <div>
                             <span>جاري التجهيز</span>
                             <strong>{stats.inProgress}</strong>
@@ -724,7 +715,7 @@ export default function CoordinatorDashboard() {
                     </div>
 
                     <div className="stat-card">
-                        <div className="stat-icon completed">✓</div>
+                        <div className="stat-icon">✅</div>
                         <div>
                             <span>مشاريع مكتملة</span>
                             <strong>{stats.completed}</strong>
@@ -732,7 +723,7 @@ export default function CoordinatorDashboard() {
                     </div>
 
                     <div className="stat-card">
-                        <div className="stat-icon designer">🎨</div>
+                        <div className="stat-icon">🎨</div>
                         <div>
                             <span>مشاريع لها مصمم</span>
                             <strong>{stats.assigned}</strong>
@@ -740,7 +731,7 @@ export default function CoordinatorDashboard() {
                     </div>
 
                     <div className="stat-card">
-                        <div className="stat-icon presentation">🖥️</div>
+                        <div className="stat-icon">🖥️</div>
                         <div>
                             <span>لها مصمم عرض</span>
                             <strong>{stats.presentationAssigned}</strong>
@@ -749,7 +740,8 @@ export default function CoordinatorDashboard() {
 
                 </section>
 
-                {/* PROJECTS SECTION */}
+
+                {/* Projects Section */}
 
                 <section className="projects-section">
 
@@ -757,7 +749,6 @@ export default function CoordinatorDashboard() {
 
                         <div>
                             <h2>جميع المشاريع</h2>
-
                             <p>
                                 يمكنك متابعة المشروع وفتح تفاصيله وإدارة التعيينات.
                             </p>
@@ -769,24 +760,40 @@ export default function CoordinatorDashboard() {
 
                     </div>
 
-                    {/* FILTERS */}
 
-                    <div className="filters">
+                    {/* Filters */}
 
-                        <div className="search-wrapper">
-                            <span>🔍</span>
+                    <div className="filters-panel">
+
+                        <div className="search-box">
+
+                            <span>🔎</span>
 
                             <input
                                 type="text"
-                                value={search}
-                                onChange={event => setSearch(event.target.value)}
                                 placeholder="ابحث باسم المشروع أو المصمم..."
+                                value={search}
+                                onChange={(event) =>
+                                    setSearch(event.target.value)
+                                }
                             />
+
+                            {search && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearch('')}
+                                >
+                                    ×
+                                </button>
+                            )}
+
                         </div>
 
                         <select
                             value={statusFilter}
-                            onChange={event => setStatusFilter(event.target.value)}
+                            onChange={(event) =>
+                                setStatusFilter(event.target.value)
+                            }
                         >
                             <option value="all">كل الحالات</option>
                             <option value="in-progress">جاري التجهيز</option>
@@ -795,7 +802,9 @@ export default function CoordinatorDashboard() {
 
                         <select
                             value={assignmentFilter}
-                            onChange={event => setAssignmentFilter(event.target.value)}
+                            onChange={(event) =>
+                                setAssignmentFilter(event.target.value)
+                            }
                         >
                             <option value="all">كل التعيينات</option>
                             <option value="designer">له مصمم</option>
@@ -815,13 +824,13 @@ export default function CoordinatorDashboard() {
 
                     </div>
 
-                    {/* PROJECTS */}
+
+                    {/* Project Cards */}
 
                     {filteredProjects.length === 0 ? (
-
                         <div className="empty-state">
 
-                            <div className="empty-icon">📂</div>
+                            <div className="empty-icon">📁</div>
 
                             <h3>لا توجد مشاريع</h3>
 
@@ -841,83 +850,69 @@ export default function CoordinatorDashboard() {
                             )}
 
                         </div>
-
                     ) : (
-
                         <div className="projects-grid">
 
                             {filteredProjects.map((project, index) => {
-
                                 const projectId = getId(project);
-
                                 const designer = getDesignerName(project);
-
                                 const presenter = getPresenterName(project);
-
                                 const status = normalizeStatus(project.status);
-
                                 const briefUrl = getBriefUrl(project);
+                                const description = getProjectDescription(project);
 
                                 return (
-
                                     <article
-                                        className="project-card"
                                         key={projectId || `project-${index}`}
+                                        className="project-card"
+                                        onClick={() => openProject(projectId)}
                                     >
 
-                                        <div className="project-card-header">
+                                        {/* Status: مستطيل بعرض الكارت */}
 
-                                            <div className="folder-icon">📁</div>
+                                        <div
+                                            className={`status-badge ${
+                                                status === 'completed'
+                                                    ? 'status-completed'
+                                                    : 'status-progress'
+                                            }`}
+                                        >
+                                            {getStatusLabel(status)}
+                                        </div>
 
-                                            <span
-                                                className={
-                                                    status === 'completed'
-                                                        ? 'project-status completed'
-                                                        : 'project-status progress'
-                                                }
-                                            >
-                                                {getStatusLabel(status)}
-                                            </span>
+                                        <div className="title-row">
+
+                                            <div className="project-icon">📁</div>
+
+                                            <h3>{getProjectName(project)}</h3>
 
                                         </div>
 
-                                        <div className="project-info">
-
-                                            <h3>
-                                                {getProjectName(project)}
-                                            </h3>
-
-                                            <p>
-                                                {getProjectDescription(project)}
+                                        {description && (
+                                            <p className="project-description">
+                                                {description}
                                             </p>
-
-                                        </div>
+                                        )}
 
                                         <div className="assignment-summary">
 
                                             <div className="assignment-row">
-
                                                 <span>🎨 Designer</span>
-
                                                 <strong className={designer ? 'assigned' : 'not-assigned'}>
                                                     {designer || 'غير معيّن'}
                                                 </strong>
-
                                             </div>
 
                                             <div className="assignment-row">
-
                                                 <span>🖥️ Presentation Designer</span>
-
                                                 <strong className={presenter ? 'assigned' : 'not-assigned'}>
                                                     {presenter || 'غير معيّن'}
                                                 </strong>
-
                                             </div>
 
                                         </div>
 
-                                        <div className="project-dates">
+                                        <div className="project-info">
 
                                             <div>
                                                 <span>البداية</span>
@@ -941,55 +936,53 @@ export default function CoordinatorDashboard() {
                                                 href={briefUrl}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
+                                                onClick={(event) =>
+                                                    event.stopPropagation()
+                                                }
                                             >
                                                 📎 {project?.briefName || 'فتح البريف'}
                                             </a>
                                         )}
 
-                                        <div className="project-actions">
-
-                                            <button
-                                                type="button"
-                                                className="details-button"
-                                                onClick={() => openProject(projectId)}
-                                                disabled={!projectId}
-                                            >
-                                                فتح التفاصيل
-                                            </button>
+                                        <div className="card-bottom">
 
                                             <button
                                                 type="button"
                                                 className="assignment-button"
-                                                onClick={() => openAssignments(projectId)}
                                                 disabled={!projectId}
+                                                onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    openAssignments(projectId);
+                                                }}
                                             >
                                                 التعيينات
                                             </button>
 
+                                            <div className="card-footer">
+                                                <span>فتح التفاصيل</span>
+                                                <b>←</b>
+                                            </div>
+
                                         </div>
 
                                     </article>
-
                                 );
                             })}
 
                         </div>
-
                     )}
 
                 </section>
 
             </main>
 
-            {/* =====================================================
-                CREATE PROJECT MODAL
-            ===================================================== */}
+
+            {/* Create Project Modal */}
 
             {showCreateModal && (
-
                 <div
                     className="modal-overlay"
-                    onMouseDown={event => {
+                    onMouseDown={(event) => {
                         if (event.target === event.currentTarget) {
                             closeCreateModal();
                         }
@@ -998,7 +991,7 @@ export default function CoordinatorDashboard() {
 
                     <div
                         className="modal"
-                        onMouseDown={event => event.stopPropagation()}
+                        onMouseDown={(event) => event.stopPropagation()}
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="create-project-title"
@@ -1018,7 +1011,6 @@ export default function CoordinatorDashboard() {
 
                             <button
                                 type="button"
-                                className="modal-close-button"
                                 disabled={creatingProject}
                                 onClick={closeCreateModal}
                                 aria-label="إغلاق"
@@ -1030,10 +1022,9 @@ export default function CoordinatorDashboard() {
 
                         <form onSubmit={handleCreateProject}>
 
-                            {/* PROJECT NAME */}
+                            {/* Project name */}
 
                             <div className="form-group">
-
                                 <label htmlFor="projectName">
                                     <strong>اسم المشروع *</strong>
                                 </label>
@@ -1048,13 +1039,11 @@ export default function CoordinatorDashboard() {
                                     required
                                     disabled={creatingProject}
                                 />
-
                             </div>
 
-                            {/* BRIEF */}
+                            {/* Brief */}
 
                             <div className="form-group">
-
                                 <label htmlFor="briefFile">
                                     <strong>Brief</strong>
                                 </label>
@@ -1072,33 +1061,23 @@ export default function CoordinatorDashboard() {
                                 </small>
 
                                 {briefFile && (
-
-                                    <small className="selected-file">
-
+                                    <small>
                                         الملف المختار: {briefFile.name}
-
                                         {' — '}
-
                                         {(briefFile.size / (1024 * 1024)).toFixed(2)} MB
-
                                     </small>
-
                                 )}
 
                                 {creatingProject && briefFile && (
-
-                                    <small className="selected-file">
+                                    <small>
                                         جاري رفع الملف وإنشاء المشروع...
                                     </small>
-
                                 )}
-
                             </div>
 
-                            {/* DESCRIPTION */}
+                            {/* Description */}
 
                             <div className="form-group">
-
                                 <label htmlFor="description">
                                     <strong>وصف المشروع</strong>
                                 </label>
@@ -1112,15 +1091,13 @@ export default function CoordinatorDashboard() {
                                     placeholder="اكتب وصف المشروع..."
                                     disabled={creatingProject}
                                 />
-
                             </div>
 
-                            {/* DATES */}
+                            {/* Dates */}
 
-                            <div className="date-grid">
+                            <div className="form-grid">
 
                                 <div className="form-group">
-
                                     <label htmlFor="startDate">
                                         <strong>تاريخ البداية</strong>
                                     </label>
@@ -1133,11 +1110,9 @@ export default function CoordinatorDashboard() {
                                         onChange={handleInputChange}
                                         disabled={creatingProject}
                                     />
-
                                 </div>
 
                                 <div className="form-group">
-
                                     <label htmlFor="deadline">
                                         <strong>موعد التسليم</strong>
                                     </label>
@@ -1150,15 +1125,13 @@ export default function CoordinatorDashboard() {
                                         onChange={handleInputChange}
                                         disabled={creatingProject}
                                     />
-
                                 </div>
 
                             </div>
 
-                            {/* NOTES */}
+                            {/* Notes */}
 
                             <div className="form-group">
-
                                 <label htmlFor="managerNotes">
                                     <strong>ملاحظات</strong>
                                 </label>
@@ -1172,13 +1145,11 @@ export default function CoordinatorDashboard() {
                                     placeholder="أي ملاحظات خاصة بالمشروع"
                                     disabled={creatingProject}
                                 />
-
                             </div>
 
-                            {/* COORDINATOR */}
+                            {/* Coordinator */}
 
                             <div className="form-group">
-
                                 <label htmlFor="assignedCoordinator">
                                     <strong>Coordinator *</strong>
                                 </label>
@@ -1205,11 +1176,9 @@ export default function CoordinatorDashboard() {
                                     </option>
 
                                     {coordinators.map(coordinator => {
-
                                         const id = getId(coordinator);
 
                                         return (
-
                                             <option
                                                 key={id}
                                                 value={id}
@@ -1221,17 +1190,14 @@ export default function CoordinatorDashboard() {
                                                 {coordinator.email
                                                     ? ` — ${coordinator.email}`
                                                     : ''}
-
                                             </option>
-
                                         );
                                     })}
 
                                 </select>
-
                             </div>
 
-                            {/* ACTIONS */}
+                            {/* Actions */}
 
                             <div className="modal-actions">
 
@@ -1265,12 +1231,8 @@ export default function CoordinatorDashboard() {
                     </div>
 
                 </div>
-
             )}
 
-            {/* =====================================================
-                STYLES
-            ===================================================== */}
 
             <style>{`
 
@@ -1280,387 +1242,354 @@ export default function CoordinatorDashboard() {
 
                 .coordinator-dashboard {
                     min-height: 100vh;
-                    background: linear-gradient(
-                        135deg,
-                        #f8fafc 0%,
-                        #eef2f7 100%
-                    );
-                    direction: rtl;
+                    background: #f5f7fb;
                     color: #172033;
+                    direction: rtl;
                 }
 
                 .dashboard-container {
-                    width: min(1400px, calc(100% - 40px));
+                    width: min(1440px, calc(100% - 48px));
                     margin: 0 auto;
-                    padding: 105px 0 55px;
+                    padding: 110px 0 60px;
                 }
 
-                /* HEADER */
+                button:disabled {
+                    opacity: 0.6;
+                    cursor: not-allowed;
+                }
 
-                .dashboard-header {
+                /* Header */
+
+                .page-header {
                     display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    gap: 20px;
-                    margin-bottom: 30px;
-                }
-
-                .eyebrow {
-                    display: inline-block;
-                    margin-bottom: 8px;
-                    color: #64748b;
-                    font-size: 11px;
-                    font-weight: 900;
-                    letter-spacing: 2px;
-                    direction: ltr;
-                }
-
-                .header-content h1 {
-                    margin: 0 0 8px;
-                    font-size: 34px;
-                    font-weight: 900;
-                }
-
-                .header-content p {
-                    margin: 0;
-                    color: #64748b;
-                    font-size: 14px;
-                    line-height: 1.8;
+                    flex-direction: column;
+                    align-items: stretch;
+                    gap: 18px;
+                    margin-bottom: 25px;
                 }
 
                 .header-actions {
                     display: flex;
                     align-items: center;
                     justify-content: flex-start;
-                    gap: 10px;
-                    flex-shrink: 0;
+                    align-self: flex-start;
+                    gap: 9px;
+                    direction: ltr;
                 }
 
-                .create-project-button,
-                .refresh-button {
-                    min-height: 44px;
-                    padding: 0 17px;
-                    border-radius: 11px;
-                    font-family: inherit;
-                    font-size: 13px;
-                    font-weight: 800;
+                .refresh-button,
+                .create-button {
+                    border-radius: 10px;
+                    padding: 10px 15px;
                     cursor: pointer;
-                    transition: all .2s ease;
+                    font-family: inherit;
+                    font-size: 11px;
+                    font-weight: 900;
                 }
 
-                .create-project-button {
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    gap: 8px;
+                .refresh-button {
+                    border: 1px solid #e2e8f0;
+                    background: #ffffff;
+                    color: #334155;
+                }
+
+                .create-button {
                     border: 1px solid #111827;
                     background: #111827;
-                    color: #fff;
-                }
-
-                .create-project-button span {
-                    font-size: 20px;
-                    line-height: 1;
-                }
-
-                .create-project-button:hover {
-                    background: #334155;
-                    transform: translateY(-2px);
-                }
-
-                .refresh-button {
-                    border: 1px solid #cbd5e1;
-                    background: #fff;
-                    color: #334155;
+                    color: #ffffff;
                 }
 
                 .refresh-button:hover:not(:disabled) {
                     background: #f8fafc;
-                    transform: translateY(-1px);
                 }
 
-                button:disabled {
-                    opacity: .6;
-                    cursor: not-allowed;
+                .create-button:hover {
+                    background: #1f2937;
                 }
 
-                /* ERROR */
+                /* Alerts */
 
-                .error-banner {
+                .alert {
                     display: flex;
                     align-items: center;
-                    justify-content: space-between;
-                    gap: 15px;
-                    padding: 15px 17px;
-                    margin-bottom: 22px;
-                    border: 1px solid #fecaca;
-                    border-radius: 13px;
-                    background: #fef2f2;
-                    color: #991b1b;
-                }
-
-                .error-banner > div {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 3px;
-                }
-
-                .error-banner strong {
-                    font-size: 13px;
-                }
-
-                .error-banner span {
+                    gap: 10px;
+                    padding: 13px 15px;
+                    border-radius: 12px;
+                    margin-bottom: 16px;
                     font-size: 12px;
                 }
 
-                .error-banner button {
-                    border: 0;
-                    border-radius: 9px;
-                    padding: 8px 12px;
-                    background: #991b1b;
-                    color: #fff;
-                    font-weight: 800;
-                    cursor: pointer;
+                .alert > div {
+                    flex: 1;
                 }
 
-                /* STATISTICS */
+                .alert button {
+                    border: 0;
+                    background: transparent;
+                    cursor: pointer;
+                    font-size: 19px;
+                }
+
+                .error-alert {
+                    background: #fff1f2;
+                    border: 1px solid #fecdd3;
+                    color: #9f1239;
+                }
+
+                /* Stats (5 cards on the same row, full width) */
 
                 .stats-grid {
                     display: grid;
                     grid-template-columns: repeat(5, minmax(0, 1fr));
-                    gap: 15px;
-                    margin-bottom: 28px;
+                    gap: 13px;
+                    width: 100%;
+                    margin-bottom: 20px;
                 }
 
                 .stat-card {
                     display: flex;
                     align-items: center;
-                    gap: 13px;
-                    min-height: 105px;
-                    padding: 17px;
-                    background: #fff;
-                    border: 1px solid #e2e8f0;
-                    border-radius: 16px;
-                    box-shadow: 0 8px 25px rgba(15,23,42,.045);
+                    gap: 12px;
+                    min-width: 0;
+                    background: #ffffff;
+                    border: 1px solid #e8edf4;
+                    border-radius: 15px;
+                    padding: 16px;
+                    box-shadow: 0 6px 22px rgba(15, 23, 42, 0.035);
+                }
+
+                .stat-card > div:last-child {
+                    min-width: 0;
                 }
 
                 .stat-icon {
-                    width: 47px;
-                    height: 47px;
-                    border-radius: 13px;
+                    width: 42px;
+                    height: 42px;
+                    flex-shrink: 0;
+                    border-radius: 12px;
+                    background: #f1f5f9;
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    font-size: 21px;
-                    flex-shrink: 0;
+                    font-size: 18px;
                 }
-
-                .stat-icon.total { background: #eef2ff; }
-                .stat-icon.progress { background: #fef3c7; }
-                .stat-icon.completed { background: #dcfce7; }
-                .stat-icon.designer { background: #ede9fe; }
-                .stat-icon.presentation { background: #dbeafe; }
 
                 .stat-card span {
                     display: block;
-                    margin-bottom: 4px;
                     color: #64748b;
-                    font-size: 11px;
-                    font-weight: 700;
+                    font-size: 9px;
+                    margin-bottom: 5px;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
                 }
 
                 .stat-card strong {
                     display: block;
-                    font-size: 25px;
+                    color: #111827;
+                    font-size: 21px;
                     font-weight: 900;
                 }
 
-                /* PROJECTS */
+                /* Projects Section */
 
                 .projects-section {
-                    background: #fff;
-                    border: 1px solid #e2e8f0;
-                    border-radius: 20px;
-                    padding: 24px;
-                    box-shadow: 0 10px 35px rgba(15,23,42,.045);
+                    background: #ffffff;
+                    border: 1px solid #e8edf4;
+                    border-radius: 18px;
+                    padding: 20px;
                 }
 
                 .section-header {
                     display: flex;
-                    align-items: center;
                     justify-content: space-between;
+                    align-items: center;
                     gap: 15px;
-                    margin-bottom: 20px;
+                    margin-bottom: 15px;
                 }
 
                 .section-header h2 {
-                    margin: 0 0 5px;
-                    font-size: 22px;
+                    margin: 0;
+                    color: #111827;
+                    font-size: 18px;
                     font-weight: 900;
                 }
 
                 .section-header p {
-                    margin: 0;
-                    color: #64748b;
-                    font-size: 13px;
+                    margin: 5px 0 0;
+                    color: #94a3b8;
+                    font-size: 10px;
                 }
 
                 .projects-count {
-                    padding: 7px 11px;
+                    padding: 6px 11px;
                     border-radius: 999px;
                     background: #f1f5f9;
                     color: #475569;
-                    font-size: 11px;
-                    font-weight: 800;
+                    font-size: 10px;
+                    font-weight: 900;
                     white-space: nowrap;
                 }
 
-                /* FILTERS */
+                /* Filters */
 
-                .filters {
-                    display: grid;
-                    grid-template-columns: minmax(240px, 1fr) 180px 180px auto;
-                    gap: 10px;
-                    margin-bottom: 22px;
-                }
-
-                .search-wrapper {
+                .filters-panel {
                     display: flex;
                     align-items: center;
-                    gap: 9px;
-                    min-height: 44px;
-                    padding: 0 12px;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 11px;
-                    background: #fff;
+                    gap: 10px;
+                    margin-bottom: 15px;
                 }
 
-                .search-wrapper input {
+                .search-box {
+                    flex: 1;
+                    height: 41px;
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 9px;
+                    padding: 0 11px;
+                }
+
+                .search-box input {
                     width: 100%;
                     border: 0;
                     outline: 0;
                     background: transparent;
-                    color: #1e293b;
-                    font-size: 13px;
-                    direction: rtl;
-                }
-
-                .filters select {
-                    min-height: 44px;
-                    padding: 0 11px;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 11px;
-                    background: #fff;
                     color: #334155;
                     font-family: inherit;
-                    font-size: 12px;
-                    font-weight: 700;
+                    font-size: 11px;
+                }
+
+                .search-box button {
+                    border: 0;
+                    background: transparent;
+                    color: #94a3b8;
                     cursor: pointer;
+                    font-size: 17px;
+                }
+
+                .filters-panel > select {
+                    width: 180px;
+                    height: 41px;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 9px;
+                    background: #ffffff;
+                    color: #475569;
+                    padding: 0 10px;
+                    outline: 0;
+                    font-family: inherit;
+                    font-size: 10px;
                 }
 
                 .clear-filter-button {
-                    min-height: 44px;
+                    height: 41px;
                     padding: 0 13px;
-                    border: 1px solid #fecaca;
-                    border-radius: 11px;
-                    background: #fff;
-                    color: #b91c1c;
-                    font-size: 12px;
-                    font-weight: 800;
+                    border: 1px solid #fecdd3;
+                    border-radius: 9px;
+                    background: #ffffff;
+                    color: #be123c;
                     cursor: pointer;
+                    font-family: inherit;
+                    font-size: 10px;
+                    font-weight: 900;
+                    white-space: nowrap;
                 }
 
-                /* PROJECT GRID */
+                /* Projects */
 
                 .projects-grid {
                     display: grid;
                     grid-template-columns: repeat(3, minmax(0, 1fr));
-                    gap: 17px;
+                    gap: 13px;
                 }
 
                 .project-card {
                     display: flex;
                     flex-direction: column;
                     min-width: 0;
-                    padding: 18px;
-                    border: 1px solid #e2e8f0;
-                    border-radius: 16px;
-                    background: #fff;
-                    transition: all .2s ease;
+                    border: 1px solid #e8edf4;
+                    border-radius: 15px;
+                    padding: 16px;
+                    cursor: pointer;
+                    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
                 }
 
                 .project-card:hover {
                     transform: translateY(-3px);
                     border-color: #cbd5e1;
-                    box-shadow: 0 15px 35px rgba(15,23,42,.08);
+                    box-shadow: 0 14px 30px rgba(15, 23, 42, 0.07);
                 }
 
-                .project-card-header {
+                .title-row {
                     display: flex;
                     align-items: center;
-                    justify-content: space-between;
                     gap: 10px;
-                    margin-bottom: 16px;
+                    margin-bottom: 10px;
                 }
 
-                .folder-icon {
-                    width: 43px;
-                    height: 43px;
-                    border-radius: 12px;
+                .project-icon {
+                    width: 40px;
+                    height: 40px;
+                    flex-shrink: 0;
+                    border-radius: 11px;
+                    background: #f8fafc;
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    background: #f1f5f9;
-                    font-size: 20px;
+                    font-size: 19px;
                 }
 
-                .project-status {
-                    padding: 6px 9px;
-                    border-radius: 999px;
-                    font-size: 10px;
+                /* Status: full-width rectangle */
+
+                .status-badge {
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    width: 100%;
+                    margin-bottom: 14px;
+                    padding: 9px 12px;
+                    border-radius: 9px;
+                    font-size: 12px;
                     font-weight: 900;
+                    text-align: center;
                 }
 
-                .project-status.completed {
+                .status-completed {
                     background: #dcfce7;
                     color: #166534;
                 }
 
-                .project-status.progress {
-                    background: #fef3c7;
-                    color: #92400e;
+                .status-progress {
+                    background: #dbeafe;
+                    color: #1d4ed8;
                 }
 
-                .project-info {
-                    margin-bottom: 17px;
-                }
-
-                .project-info h3 {
-                    margin: 0 0 7px;
-                    font-size: 17px;
-                    font-weight: 900;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    white-space: nowrap;
-                }
-
-                .project-info p {
-                    display: -webkit-box;
-                    -webkit-line-clamp: 2;
-                    -webkit-box-orient: vertical;
-                    overflow: hidden;
-                    min-height: 39px;
+                .project-card h3 {
+                    min-width: 0;
                     margin: 0;
+                    color: #111827;
+                    font-size: 15px;
+                    font-weight: 900;
+                    overflow-wrap: anywhere;
+                }
+
+                .project-description {
+                    height: 38px;
+                    margin: 0 0 13px;
                     color: #64748b;
-                    font-size: 12px;
-                    line-height: 1.65;
+                    font-size: 10px;
+                    line-height: 1.8;
+                    display: -webkit-box;
+                    -webkit-box-orient: vertical;
+                    -webkit-line-clamp: 2;
+                    overflow: hidden;
                 }
 
                 .assignment-summary {
-                    padding: 11px 12px;
-                    border-radius: 12px;
-                    background: #f8fafc;
-                    margin-bottom: 14px;
+                    border-top: 1px solid #eef2f7;
+                    padding-top: 12px;
+                    margin-bottom: 12px;
                 }
 
                 .assignment-row {
@@ -1668,66 +1597,56 @@ export default function CoordinatorDashboard() {
                     align-items: center;
                     justify-content: space-between;
                     gap: 10px;
-                    padding: 5px 0;
-                }
-
-                .assignment-row + .assignment-row {
-                    border-top: 1px solid #e2e8f0;
+                    padding: 4px 0;
                 }
 
                 .assignment-row span {
-                    color: #64748b;
-                    font-size: 11px;
+                    color: #94a3b8;
+                    font-size: 9px;
                     white-space: nowrap;
                 }
 
                 .assignment-row strong {
-                    max-width: 52%;
+                    max-width: 55%;
                     overflow: hidden;
                     text-overflow: ellipsis;
                     white-space: nowrap;
-                    font-size: 11px;
-                }
-
-                .assignment-row strong.assigned { color: #334155; }
-                .assignment-row strong.not-assigned { color: #94a3b8; }
-
-                .project-dates {
-                    display: grid;
-                    grid-template-columns: repeat(2, minmax(0, 1fr));
-                    gap: 10px;
-                    margin-bottom: 17px;
-                }
-
-                .project-dates div {
-                    padding: 9px 10px;
-                    border: 1px solid #e2e8f0;
-                    border-radius: 10px;
-                }
-
-                .project-dates span {
-                    display: block;
-                    margin-bottom: 4px;
-                    color: #94a3b8;
-                    font-size: 9px;
-                    font-weight: 700;
-                }
-
-                .project-dates strong {
-                    display: block;
-                    color: #475569;
                     font-size: 10px;
                 }
 
-                .brief-link {
+                .assignment-row strong.assigned { color: #475569; }
+                .assignment-row strong.not-assigned { color: #94a3b8; }
+
+                .project-info {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 8px;
+                    border-top: 1px solid #eef2f7;
+                    padding-top: 12px;
+                }
+
+                .project-info span {
                     display: block;
+                    color: #94a3b8;
+                    font-size: 8px;
+                    margin-bottom: 4px;
+                }
+
+                .project-info strong {
+                    display: block;
+                    color: #475569;
+                    font-size: 9px;
+                }
+
+                .brief-link {
+                    display: inline-block;
                     max-width: 100%;
-                    margin-bottom: 14px;
+                    margin-top: 12px;
                     overflow: hidden;
                     text-overflow: ellipsis;
                     white-space: nowrap;
                     color: #1d4ed8;
-                    font-size: 11px;
+                    font-size: 10px;
                     font-weight: 800;
                     text-decoration: none;
                 }
@@ -1736,389 +1655,318 @@ export default function CoordinatorDashboard() {
                     text-decoration: underline;
                 }
 
-                .project-actions {
-                    display: grid;
-                    grid-template-columns: 1fr 1fr;
-                    gap: 8px;
+                .card-bottom {
                     margin-top: auto;
                 }
 
-                .details-button,
                 .assignment-button {
-                    min-height: 40px;
-                    border-radius: 10px;
-                    font-size: 11px;
-                    font-weight: 800;
-                    font-family: inherit;
-                    cursor: pointer;
-                }
-
-                .details-button {
-                    border: 0;
-                    background: #111827;
-                    color: #fff;
-                }
-
-                .assignment-button {
-                    border: 1px solid #cbd5e1;
-                    background: #fff;
+                    width: 100%;
+                    margin-top: 13px;
+                    padding: 9px 12px;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 9px;
+                    background: #ffffff;
                     color: #334155;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 10px;
+                    font-weight: 900;
                 }
 
-                /* EMPTY STATE */
-
-                .empty-state {
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    justify-content: center;
-                    min-height: 330px;
-                    padding: 30px;
-                    text-align: center;
-                    border: 1px dashed #cbd5e1;
-                    border-radius: 15px;
+                .assignment-button:hover:not(:disabled) {
                     background: #f8fafc;
                 }
 
+                .card-footer {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    border-top: 1px solid #eef2f7;
+                    padding-top: 12px;
+                    margin-top: 13px;
+                    color: #475569;
+                    font-size: 13px;
+                    font-weight: 900;
+                }
+
+                .card-footer b {
+                    font-size: 22px;
+                    font-weight: 900;
+                    line-height: 1;
+                }
+
+                /* Empty */
+
+                .empty-state {
+                    text-align: center;
+                    border: 1px dashed #dbe3ed;
+                    border-radius: 15px;
+                    padding: 55px 20px;
+                }
+
                 .empty-icon {
-                    width: 65px;
-                    height: 65px;
+                    width: 60px;
+                    height: 60px;
+                    margin: 0 auto 13px;
+                    border-radius: 18px;
+                    background: #f1f5f9;
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    margin-bottom: 15px;
-                    border-radius: 18px;
-                    background: #fff;
-                    font-size: 28px;
+                    font-size: 27px;
                 }
 
                 .empty-state h3 {
-                    margin: 0 0 7px;
+                    margin: 0;
+                    color: #111827;
                     font-size: 18px;
+                    font-weight: 900;
                 }
 
                 .empty-state p {
-                    margin: 0 0 17px;
-                    color: #64748b;
-                    font-size: 13px;
+                    margin: 7px 0 15px;
+                    color: #94a3b8;
+                    font-size: 11px;
                 }
 
                 .empty-state button {
-                    min-height: 40px;
-                    padding: 0 15px;
                     border: 0;
-                    border-radius: 10px;
+                    border-radius: 8px;
                     background: #111827;
-                    color: #fff;
-                    font-weight: 800;
+                    color: #ffffff;
+                    padding: 9px 14px;
                     cursor: pointer;
+                    font-family: inherit;
+                    font-size: 10px;
+                    font-weight: 800;
                 }
 
-                /* =================================================
-                   CREATE PROJECT MODAL
-                ================================================= */
+                /* Modal */
 
                 .modal-overlay {
                     position: fixed;
                     inset: 0;
                     z-index: 9999;
-                    background: rgba(15, 23, 42, .48);
+                    background: rgba(15, 23, 42, 0.48);
                     display: flex;
                     align-items: center;
                     justify-content: center;
                     padding: 20px;
-                    animation: modalFadeIn .2s ease;
                 }
 
                 .modal {
                     width: min(650px, 100%);
                     max-height: calc(100vh - 40px);
                     overflow-y: auto;
-                    overflow-x: hidden;
-                    background: #fff;
+                    background: #ffffff;
                     border-radius: 18px;
                     padding: 22px;
-                    box-shadow: 0 25px 70px rgba(15,23,42,.25);
+                    box-shadow: 0 25px 70px rgba(15, 23, 42, 0.25);
                     direction: rtl;
-                    animation: modalSlideIn .25s ease;
                 }
 
                 .modal-header {
                     display: flex;
-                    align-items: flex-start;
                     justify-content: space-between;
+                    align-items: flex-start;
                     gap: 15px;
                     margin-bottom: 20px;
                 }
 
                 .modal-header h2 {
-                    margin: 0 0 6px;
-                    font-size: 21px;
+                    margin: 0;
+                    color: #111827;
+                    font-size: 19px;
                     font-weight: 900;
-                    color: #172033;
                 }
 
                 .modal-header p {
-                    margin: 0;
+                    margin: 5px 0 0;
                     color: #64748b;
-                    font-size: 12px;
-                    line-height: 1.7;
+                    font-size: 10px;
                 }
 
-                .modal-close-button {
-                    width: 35px;
-                    height: 35px;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
+                .modal-header > button {
+                    width: 32px;
+                    height: 32px;
                     flex-shrink: 0;
                     border: 0;
                     border-radius: 8px;
                     background: #f1f5f9;
-                    color: #475569;
-                    font-size: 23px;
+                    color: #64748b;
                     cursor: pointer;
+                    font-size: 20px;
                 }
 
-                .modal-close-button:hover:not(:disabled) {
-                    background: #fee2e2;
-                    color: #b91c1c;
-                }
-
-                .modal .form-group {
+                .form-group {
                     display: flex;
                     flex-direction: column;
                     gap: 7px;
                     margin-bottom: 14px;
                 }
 
-                .modal .form-group label {
+                .form-group label {
                     color: #475569;
-                    font-size: 11px;
+                    font-size: 10px;
                     font-weight: 900;
                 }
 
-                .modal .form-group input,
-                .modal .form-group textarea,
-                .modal .form-group select {
+                .form-group label strong {
+                    font-weight: 900;
+                }
+
+                .form-group small {
+                    color: #64748b;
+                    font-size: 10px;
+                    word-break: break-all;
+                }
+
+                .form-group .field-hint {
+                    color: #94a3b8;
+                }
+
+                .form-group input,
+                .form-group textarea,
+                .form-group select {
                     width: 100%;
-                    min-height: 42px;
                     border: 1px solid #dfe6ef;
                     border-radius: 9px;
                     padding: 11px 12px;
                     outline: 0;
-                    background: #fff;
+                    background: #ffffff;
                     color: #334155;
                     font-family: inherit;
-                    font-size: 12px;
-                    text-align: right;
-                    transition: border-color .2s ease;
+                    font-size: 11px;
                 }
 
-                .modal .form-group input:focus,
-                .modal .form-group textarea:focus,
-                .modal .form-group select:focus {
-                    border-color: #64748b;
+                .form-group input:focus,
+                .form-group textarea:focus,
+                .form-group select:focus {
+                    border-color: #94a3b8;
+                    box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.15);
                 }
 
-                .modal .form-group input[type="file"] {
-                    padding: 9px;
-                    cursor: pointer;
-                }
-
-                .modal .form-group textarea {
-                    min-height: 90px;
+                .form-group textarea {
                     resize: vertical;
                     line-height: 1.7;
                 }
 
-                .field-hint {
-                    display: block;
-                    color: #94a3b8;
-                    font-size: 10px;
-                }
-
-                .selected-file {
-                    display: block;
-                    color: #64748b;
-                    font-size: 10px;
-                    overflow-wrap: anywhere;
-                }
-
-                .date-grid {
+                .form-grid {
                     display: grid;
-                    grid-template-columns: 1fr 1fr;
-                    gap: 12px;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 13px;
                 }
 
-                .modal .modal-actions {
+                .modal-actions {
                     display: flex;
+                    flex-direction: row;
                     direction: rtl;
-                    justify-content: flex-start;
-                    gap: 10px;
-                    margin-top: 22px;
-                    padding-top: 15px;
-                    border-top: 1px solid #e2e8f0;
+                    justify-content: space-between;
+                    align-items: center;
+                    gap: 8px;
+                    margin-top: 20px;
                 }
 
-                .modal .cancel-button,
-                .modal .save-button {
-                    min-width: 120px;
+                .cancel-button,
+                .save-button {
                     border: 0;
                     border-radius: 9px;
-                    padding: 12px 20px;
+                    padding: 10px 17px;
                     cursor: pointer;
                     font-family: inherit;
-                    font-size: 12px;
+                    font-size: 10px;
                     font-weight: 900;
-                    transition: all .2s ease;
                 }
 
-                .modal .cancel-button {
+                .cancel-button {
                     background: #f1f5f9;
                     color: #475569;
                 }
 
-                .modal .cancel-button:hover:not(:disabled) {
-                    background: #e2e8f0;
-                }
-
-                .modal .save-button {
+                .save-button {
                     background: #111827;
-                    color: #fff;
+                    color: #ffffff;
                 }
 
-                .modal .save-button:hover:not(:disabled) {
-                    background: #334155;
-                }
+                /* Responsive */
 
-                @keyframes modalFadeIn {
-                    from { opacity: 0; }
-                    to { opacity: 1; }
-                }
-
-                @keyframes modalSlideIn {
-                    from {
-                        opacity: 0;
-                        transform: translateY(15px) scale(.98);
-                    }
-                    to {
-                        opacity: 1;
-                        transform: translateY(0) scale(1);
-                    }
-                }
-
-                /* RESPONSIVE */
-
-                @media (max-width: 1150px) {
+                @media (max-width: 1200px) {
                     .stats-grid {
-                        grid-template-columns: repeat(3, minmax(0, 1fr));
+                        gap: 10px;
+                    }
+
+                    .stat-card {
+                        gap: 10px;
+                        padding: 14px 12px;
                     }
 
                     .projects-grid {
                         grid-template-columns: repeat(2, minmax(0, 1fr));
                     }
-
-                    .filters {
-                        grid-template-columns: minmax(200px, 1fr) 1fr 1fr;
-                    }
-
-                    .clear-filter-button {
-                        grid-column: 1 / -1;
-                        width: fit-content;
-                    }
                 }
 
-                @media (max-width: 750px) {
+                @media (max-width: 850px) {
                     .dashboard-container {
-                        width: min(calc(100% - 24px), 1400px);
+                        width: calc(100% - 24px);
                         padding-top: 95px;
-                    }
-
-                    .dashboard-header {
-                        flex-direction: column;
-                        align-items: stretch;
                     }
 
                     .header-actions {
                         width: 100%;
                         justify-content: flex-start;
+                        flex-wrap: wrap;
                     }
 
                     .stats-grid {
+                        gap: 8px;
+                    }
+
+                    .stat-card {
+                        gap: 8px;
+                        padding: 12px 9px;
+                    }
+
+                    .stat-icon {
+                        width: 34px;
+                        height: 34px;
+                        font-size: 15px;
+                    }
+
+                    .stat-card strong {
+                        font-size: 18px;
+                    }
+
+                    .filters-panel {
+                        flex-direction: column;
+                        align-items: stretch;
+                    }
+
+                    .filters-panel > select {
+                        width: 100%;
+                    }
+                }
+
+                @media (max-width: 600px) {
+                    .stats-grid {
                         grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
+
+                    .stat-card:last-child:nth-child(odd) {
+                        grid-column: 1 / -1;
                     }
 
                     .projects-grid {
                         grid-template-columns: 1fr;
                     }
 
-                    .filters {
+                    .form-grid {
                         grid-template-columns: 1fr;
-                    }
-
-                    .clear-filter-button {
-                        grid-column: auto;
-                        width: 100%;
-                    }
-
-                    .projects-section {
-                        padding: 17px;
-                    }
-
-                    .modal-overlay {
-                        padding: 12px;
-                    }
-
-                    .modal {
-                        width: 100%;
-                        max-height: calc(100vh - 24px);
-                        padding: 18px;
-                    }
-
-                    .date-grid {
-                        grid-template-columns: 1fr;
-                        gap: 0;
                     }
                 }
 
-                @media (max-width: 460px) {
+                @media (max-width: 400px) {
                     .stats-grid {
                         grid-template-columns: 1fr;
-                    }
-
-                    .section-header {
-                        align-items: flex-start;
-                        flex-direction: column;
-                    }
-
-                    .project-actions {
-                        grid-template-columns: 1fr;
-                    }
-
-                    .error-banner {
-                        align-items: flex-start;
-                        flex-direction: column;
-                    }
-
-                    .header-actions {
-                        flex-direction: row;
-                    }
-
-                    .header-actions button {
-                        flex: 1;
-                        padding: 0 9px;
-                        font-size: 11px;
-                    }
-
-                    .modal .modal-actions {
-                        gap: 10px;
-                    }
-
-                    .modal .cancel-button,
-                    .modal .save-button {
-                        flex: 1;
-                        min-width: 0;
                     }
                 }
 

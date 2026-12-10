@@ -4,10 +4,11 @@ import React, {
     useCallback,
     useEffect,
     useMemo,
+    useRef,
     useState
 } from 'react';
 
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import Navbar from '../../components/shared/Navbar';
 import Loading from '../../components/shared/Loading';
@@ -22,7 +23,8 @@ import {
     getProjects,
     getCoordinators,
     createProject,
-    uploadProjectBrief
+    uploadProjectBrief,
+    deleteProject
 } from '../../services/managerService';
 
 
@@ -104,52 +106,28 @@ function getBriefUrl(project) {
     return isUrl(value) ? value : '';
 }
 
-function getStatusLabel(status) {
-    switch (status) {
-        case 'completed':
-        case 'complete':
-        case 'done':
-            return 'مكتمل';
-
-        case 'in-progress':
-        case 'in_progress':
-        case 'progress':
-            return 'جاري التجهيز';
-
-        case 'pending':
-            return 'معلق';
-
-        default:
-            return status || 'غير محدد';
-    }
-}
-
-function getStatusClass(status) {
-    switch (status) {
-        case 'completed':
-        case 'complete':
-        case 'done':
-            return 'status-completed';
-
-        case 'in-progress':
-        case 'in_progress':
-        case 'progress':
-            return 'status-progress';
-
-        case 'pending':
-            return 'status-pending';
-
-        default:
-            return 'status-default';
-    }
-}
-
 function isCompleted(status) {
     return ['completed', 'complete', 'done'].includes(status);
 }
 
 function isInProgress(status) {
     return ['in-progress', 'in_progress', 'progress'].includes(status);
+}
+
+function getStatusLabel(status) {
+    if (isCompleted(status)) return 'مكتمل';
+    if (isInProgress(status)) return 'جاري التجهيز';
+    if (status === 'pending') return 'معلق';
+
+    return status || 'غير محدد';
+}
+
+function getStatusClass(status) {
+    if (isCompleted(status)) return 'status-completed';
+    if (isInProgress(status)) return 'status-progress';
+    if (status === 'pending') return 'status-pending';
+
+    return 'status-default';
 }
 
 function formatDate(value) {
@@ -171,22 +149,47 @@ function formatDate(value) {
 }
 
 function getCheckpointProgress(project) {
-    if (
-        !Array.isArray(project?.checkpoints) ||
-        project.checkpoints.length === 0
-    ) {
-        return 0;
-    }
+    const checkpoints = Array.isArray(project?.checkpoints)
+        ? project.checkpoints
+        : [];
 
-    const completed = project.checkpoints.filter(
+    if (checkpoints.length === 0) return 0;
+
+    const completed = checkpoints.filter(
         (checkpoint) =>
             Boolean(checkpoint?.isCompleted) ||
             checkpoint?.reviewStatus === 'approved'
     ).length;
 
-    return Math.round(
-        (completed / project.checkpoints.length) * 100
+    return Math.round((completed / checkpoints.length) * 100);
+}
+
+function hasDesigner(project) {
+    return Boolean(
+        project?.assignedDesigner ||
+        project?.assignedDesignerId ||
+        project?.assignedDesignerName
     );
+}
+
+function hasPresenter(project) {
+    return Boolean(
+        project?.assignedPresenter ||
+        project?.assignedPresenterId ||
+        project?.assignedPresenterName
+    );
+}
+
+function isOverdue(project) {
+    if (!project?.deadline || isCompleted(project?.status)) {
+        return false;
+    }
+
+    const deadline = new Date(project.deadline);
+
+    if (Number.isNaN(deadline.getTime())) return false;
+
+    return deadline.getTime() < Date.now();
 }
 
 
@@ -196,19 +199,36 @@ function getCheckpointProgress(project) {
 
 export default function ManagerDashboard() {
     const navigate = useNavigate();
+    const location = useLocation();
+
+    // نقطة النزول لما المستخدم يضغط "كل المشاريع"
+    const projectsSectionRef = useRef(null);
 
     const [user, setUser] = useState(null);
     const [projects, setProjects] = useState([]);
     const [dashboard, setDashboard] = useState(null);
+    const [coordinators, setCoordinators] = useState([]);
+
     const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
     const [successFading, setSuccessFading] = useState(false);
+
     const [search, setSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
+    const [assignmentFilter, setAssignmentFilter] = useState('all');
+    const [deadlineFilter, setDeadlineFilter] = useState('all');
+    const [sortBy, setSortBy] = useState('newest');
+
     const [showCreateModal, setShowCreateModal] = useState(false);
+    const [showDeleteModal, setShowDeleteModal] = useState(false);
+    const [projectToDelete, setProjectToDelete] = useState(null);
+
     const [creating, setCreating] = useState(false);
-    const [coordinators, setCoordinators] = useState([]);
+    const [deleting, setDeleting] = useState(false);
+
     const [form, setForm] = useState({ ...EMPTY_FORM });
 
 
@@ -231,64 +251,104 @@ export default function ManagerDashboard() {
 
 
     /* =====================================================
-       Load Dashboard
+       Load Dashboard + Projects + Coordinators
     ===================================================== */
 
-    const loadData = useCallback(async () => {
-        try {
-            setLoading(true);
-            setError('');
+    const loadData = useCallback(
+        async (showLoader = true) => {
+            try {
+                if (showLoader) {
+                    setLoading(true);
+                } else {
+                    setRefreshing(true);
+                }
 
-            const currentUser = verifyUser();
+                setError('');
 
-            if (!currentUser) {
-                return;
+                const currentUser = verifyUser();
+
+                if (!currentUser) {
+                    return;
+                }
+
+                const [
+                    dashboardResult,
+                    projectsResult,
+                    coordinatorsResult
+                ] = await Promise.all([
+                    getDashboardData().catch(() => null),
+                    getProjects(),
+                    // فشل تحميل المنسقين ما يمنعش عرض المشاريع
+                    getCoordinators().catch((err) => {
+                        console.warn('Load coordinators failed:', err);
+                        return [];
+                    })
+                ]);
+
+                setDashboard(dashboardResult);
+
+                setCoordinators(
+                    Array.isArray(coordinatorsResult)
+                        ? coordinatorsResult
+                        : []
+                );
+
+                setProjects(
+                    Array.isArray(projectsResult)
+                        ? projectsResult
+                        : []
+                );
+            } catch (err) {
+                console.error('Manager Dashboard Error:', err);
+
+                if (err?.status === 401 || err?.status === 403) {
+                    navigate('/login', { replace: true });
+                    return;
+                }
+
+                setError(
+                    err?.message ||
+                    'حدث خطأ أثناء تحميل لوحة التحكم.'
+                );
+            } finally {
+                if (showLoader) {
+                    setLoading(false);
+                } else {
+                    setRefreshing(false);
+                }
             }
-
-            const [
-                dashboardResult,
-                projectsResult,
-                coordinatorsResult
-            ] = await Promise.all([
-                getDashboardData().catch(() => null),
-                getProjects(),
-                getCoordinators()
-            ]);
-
-            setDashboard(dashboardResult);
-
-            setCoordinators(
-                Array.isArray(coordinatorsResult)
-                    ? coordinatorsResult
-                    : []
-            );
-
-            setProjects(
-                Array.isArray(projectsResult)
-                    ? projectsResult
-                    : []
-            );
-        } catch (err) {
-            console.error('Manager Dashboard Error:', err);
-
-            if (err?.status === 401 || err?.status === 403) {
-                navigate('/login', { replace: true });
-                return;
-            }
-
-            setError(
-                err?.message ||
-                'حدث خطأ أثناء تحميل لوحة التحكم.'
-            );
-        } finally {
-            setLoading(false);
-        }
-    }, [navigate, verifyUser]);
+        },
+        [navigate, verifyUser]
+    );
 
 
     useEffect(() => {
         loadData();
     }, [loadData]);
+
+
+    /* =====================================================
+       Scroll To Projects
+       - زرار "كل المشاريع" بينزل لقسم المشاريع
+       - كمان لو الرابط فيه #projects بينزل تلقائيًا بعد التحميل
+    ===================================================== */
+
+    const scrollToProjects = useCallback(() => {
+        projectsSectionRef.current?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start'
+        });
+    }, []);
+
+    useEffect(() => {
+        if (loading || location.hash !== '#projects') {
+            return;
+        }
+
+        const timer = setTimeout(scrollToProjects, 100);
+
+        return () => clearTimeout(timer);
+    }, [loading, location.hash, scrollToProjects]);
 
 
     /* =====================================================
@@ -340,32 +400,13 @@ export default function ManagerDashboard() {
             (project) => project?.status === 'pending'
         ).length;
 
-        const withDeadline = projects.filter(
-            (project) => Boolean(project?.deadline)
-        ).length;
-
-        const overdue = projects.filter((project) => {
-            if (
-                !project?.deadline ||
-                isCompleted(project?.status)
-            ) {
-                return false;
-            }
-
-            const deadline = new Date(project.deadline);
-
-            return (
-                !Number.isNaN(deadline.getTime()) &&
-                deadline < new Date()
-            );
-        }).length;
+        const overdue = projects.filter(isOverdue).length;
 
         return {
             total,
             completed,
             inProgress,
             pending,
-            withDeadline,
             overdue
         };
     }, [projects]);
@@ -375,34 +416,139 @@ export default function ManagerDashboard() {
 
 
     /* =====================================================
-       Filter Projects
+       Filter + Sort Projects
     ===================================================== */
 
+    const hasActiveFilters =
+        Boolean(search) ||
+        statusFilter !== 'all' ||
+        assignmentFilter !== 'all' ||
+        deadlineFilter !== 'all';
+
+    const clearFilters = () => {
+        setSearch('');
+        setStatusFilter('all');
+        setAssignmentFilter('all');
+        setDeadlineFilter('all');
+    };
+
     const filteredProjects = useMemo(() => {
-        const normalizedSearch = search.trim().toLowerCase();
+        let result = [...projects];
 
-        return projects.filter((project) => {
-            const name = getProjectName(project).toLowerCase();
+        const query = search.trim().toLowerCase();
 
-            const description =
-                getProjectDescription(project).toLowerCase();
+        if (query) {
+            result = result.filter((project) => {
+                const searchable = [
+                    project?.projectName,
+                    project?.name,
+                    project?.brief,
+                    project?.briefName,
+                    project?.description,
+                    project?.managerNotes,
+                    project?.coordinatorNotes,
+                    project?.assignedDesignerName,
+                    project?.assignedPresenterName,
+                    project?.assignedDesigner?.name,
+                    project?.assignedPresenter?.name
+                ]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
 
-            const matchesSearch =
-                !normalizedSearch ||
-                name.includes(normalizedSearch) ||
-                description.includes(normalizedSearch);
+                return searchable.includes(query);
+            });
+        }
 
-            const status = project?.status;
+        if (statusFilter !== 'all') {
+            result = result.filter((project) => {
+                const status = project?.status;
 
-            const matchesStatus =
-                statusFilter === 'all' ||
-                (statusFilter === 'completed' && isCompleted(status)) ||
-                (statusFilter === 'in-progress' && isInProgress(status)) ||
-                (statusFilter === 'pending' && status === 'pending');
+                return (
+                    (statusFilter === 'completed' && isCompleted(status)) ||
+                    (statusFilter === 'in-progress' && isInProgress(status)) ||
+                    (statusFilter === 'pending' && status === 'pending')
+                );
+            });
+        }
 
-            return matchesSearch && matchesStatus;
+        if (assignmentFilter !== 'all') {
+            result = result.filter((project) => {
+                const designer = hasDesigner(project);
+                const presenter = hasPresenter(project);
+
+                if (assignmentFilter === 'assigned') {
+                    return designer || presenter;
+                }
+
+                if (assignmentFilter === 'fully-assigned') {
+                    return designer && presenter;
+                }
+
+                if (assignmentFilter === 'unassigned') {
+                    return !designer && !presenter;
+                }
+
+                return true;
+            });
+        }
+
+        if (deadlineFilter !== 'all') {
+            result = result.filter((project) => {
+                const overdue = isOverdue(project);
+                const hasDeadline = Boolean(project?.deadline);
+
+                if (deadlineFilter === 'overdue') return overdue;
+
+                if (deadlineFilter === 'with-deadline') {
+                    return hasDeadline && !overdue;
+                }
+
+                if (deadlineFilter === 'no-deadline') {
+                    return !hasDeadline;
+                }
+
+                return true;
+            });
+        }
+
+        result.sort((a, b) => {
+            if (sortBy === 'oldest') {
+                return (
+                    new Date(a?.createdAt || 0).getTime() -
+                    new Date(b?.createdAt || 0).getTime()
+                );
+            }
+
+            if (sortBy === 'deadline') {
+                return (
+                    new Date(a?.deadline || '9999-12-31').getTime() -
+                    new Date(b?.deadline || '9999-12-31').getTime()
+                );
+            }
+
+            if (sortBy === 'name') {
+                return String(getProjectName(a)).localeCompare(
+                    String(getProjectName(b)),
+                    'ar'
+                );
+            }
+
+            return (
+                new Date(b?.createdAt || 0).getTime() -
+                new Date(a?.createdAt || 0).getTime()
+            );
         });
-    }, [projects, search, statusFilter]);
+
+        return result;
+    }, [
+        projects,
+        search,
+        statusFilter,
+        assignmentFilter,
+        deadlineFilter,
+        sortBy
+    ]);
 
 
     /* =====================================================
@@ -418,6 +564,20 @@ export default function ManagerDashboard() {
 
     const resetForm = () => {
         setForm({ ...EMPTY_FORM });
+    };
+
+    const openCreateModal = () => {
+        setError('');
+        setSuccess('');
+        resetForm();
+        setShowCreateModal(true);
+    };
+
+    const closeCreateModal = () => {
+        if (creating) return;
+
+        setShowCreateModal(false);
+        resetForm();
     };
 
     // اختيار ملف البريف: أي نوع ملف مسموح، مع حد أقصى للحجم فقط
@@ -488,7 +648,7 @@ export default function ManagerDashboard() {
                 'تم إنشاء المشروع بنجاح وتم إرسال إشعار للـ Coordinators.'
             );
 
-            await loadData();
+            await loadData(false);
         } catch (err) {
             console.error('Create project error:', err);
 
@@ -498,6 +658,63 @@ export default function ManagerDashboard() {
             );
         } finally {
             setCreating(false);
+        }
+    };
+
+
+    /* =====================================================
+       Delete Project
+    ===================================================== */
+
+    const openDeleteModal = (project) => {
+        setProjectToDelete(project);
+        setShowDeleteModal(true);
+        setError('');
+    };
+
+    const closeDeleteModal = () => {
+        if (deleting) return;
+
+        setShowDeleteModal(false);
+        setProjectToDelete(null);
+    };
+
+    const handleDeleteProject = async () => {
+        if (!projectToDelete) return;
+
+        const projectId = getId(projectToDelete);
+
+        if (!projectId) {
+            setError('معرف المشروع غير موجود.');
+            return;
+        }
+
+        try {
+            setDeleting(true);
+            setError('');
+            setSuccess('');
+
+            await deleteProject(projectId);
+
+            setProjects((previous) =>
+                previous.filter(
+                    (project) => getId(project) !== projectId
+                )
+            );
+
+            setShowDeleteModal(false);
+            setProjectToDelete(null);
+
+            setSuccess('تم حذف المشروع بنجاح.');
+
+            // تحديث أرقام الإحصائيات القادمة من الـ backend
+            loadData(false);
+        } catch (err) {
+            console.error('Delete project error:', err);
+
+            setError(err?.message || 'تعذر حذف المشروع.');
+        } finally {
+            setDeleting(false);
         }
     };
 
@@ -563,19 +780,16 @@ export default function ManagerDashboard() {
                         <button
                             type="button"
                             className="refresh-button"
-                            onClick={loadData}
+                            disabled={refreshing}
+                            onClick={() => loadData(false)}
                         >
-                            تحديث
+                            {refreshing ? 'جاري التحديث...' : 'تحديث'}
                         </button>
 
                         <button
                             type="button"
                             className="create-button"
-                            onClick={() => {
-                                setError('');
-                                setSuccess('');
-                                setShowCreateModal(true);
-                            }}
+                            onClick={openCreateModal}
                         >
                             + مشروع جديد
                         </button>
@@ -670,26 +884,33 @@ export default function ManagerDashboard() {
 
                     <button
                         type="button"
-                        onClick={() => navigate('/manager/projects')}
+                        onClick={() => {
+                            clearFilters();
+                            scrollToProjects();
+                        }}
                     >
                         <span>📁</span>
                         <div>
                             <strong>كل المشاريع</strong>
                             <small></small>
                         </div>
-                        <b>←</b>
+                        <b>↓</b>
                     </button>
 
                     <button
                         type="button"
-                        onClick={() => navigate('/manager/projects')}
+                        onClick={() => {
+                            clearFilters();
+                            setAssignmentFilter('assigned');
+                            scrollToProjects();
+                        }}
                     >
                         <span>🎨</span>
                         <div>
                             <strong>التعيينات</strong>
                             <small></small>
                         </div>
-                        <b>←</b>
+                        <b>↓</b>
                     </button>
 
                 </section>
@@ -697,28 +918,25 @@ export default function ManagerDashboard() {
 
                 {/* Projects Section */}
 
-                <section className="projects-section">
+                <section
+                    id="projects"
+                    ref={projectsSectionRef}
+                    className="projects-section"
+                >
 
                     <div className="section-header">
 
                         <div>
-                            <h2>أحدث المشاريع</h2>
+                            <h2>كل المشاريع</h2>
                             <p></p>
                         </div>
-
-                        <button
-                            type="button"
-                            onClick={() => navigate('/manager/projects')}
-                        >
-                            عرض الكل ←
-                        </button>
 
                     </div>
 
 
                     {/* Filters */}
 
-                    <div className="filters-panel">
+                    <div className="filters-card">
 
                         <div className="search-box">
 
@@ -726,7 +944,7 @@ export default function ManagerDashboard() {
 
                             <input
                                 type="text"
-                                placeholder="ابحث عن مشروع..."
+                                placeholder="ابحث باسم المشروع أو الـ Brief أو المصمم..."
                                 value={search}
                                 onChange={(event) =>
                                     setSearch(event.target.value)
@@ -744,17 +962,77 @@ export default function ManagerDashboard() {
 
                         </div>
 
-                        <select
-                            value={statusFilter}
-                            onChange={(event) =>
-                                setStatusFilter(event.target.value)
-                            }
-                        >
-                            <option value="all">كل الحالات</option>
-                            <option value="in-progress">جاري التجهيز</option>
-                            <option value="pending">معلقة</option>
-                            <option value="completed">مكتملة</option>
-                        </select>
+                        <div className="filter-row">
+
+                            <select
+                                value={statusFilter}
+                                onChange={(event) =>
+                                    setStatusFilter(event.target.value)
+                                }
+                            >
+                                <option value="all">كل الحالات</option>
+                                <option value="in-progress">جاري التجهيز</option>
+                                <option value="pending">معلقة</option>
+                                <option value="completed">مكتملة</option>
+                            </select>
+
+                            <select
+                                value={assignmentFilter}
+                                onChange={(event) =>
+                                    setAssignmentFilter(event.target.value)
+                                }
+                            >
+                                <option value="all">كل التعيينات</option>
+                                <option value="assigned">به Assignment</option>
+                                <option value="fully-assigned">
+                                    Designer + Presentation
+                                </option>
+                                <option value="unassigned">بدون Assignment</option>
+                            </select>
+
+                            <select
+                                value={deadlineFilter}
+                                onChange={(event) =>
+                                    setDeadlineFilter(event.target.value)
+                                }
+                            >
+                                <option value="all">كل المواعيد</option>
+                                <option value="with-deadline">بها Deadline</option>
+                                <option value="overdue">متأخرة</option>
+                                <option value="no-deadline">بدون Deadline</option>
+                            </select>
+
+                            <select
+                                value={sortBy}
+                                onChange={(event) =>
+                                    setSortBy(event.target.value)
+                                }
+                            >
+                                <option value="newest">الأحدث أولاً</option>
+                                <option value="oldest">الأقدم أولاً</option>
+                                <option value="deadline">أقرب Deadline</option>
+                                <option value="name">الاسم</option>
+                            </select>
+
+                        </div>
+
+                    </div>
+
+
+                    {/* Results Header */}
+
+                    <div className="results-header">
+
+                        <div>
+                            <strong>{filteredProjects.length}</strong>
+                            <span>مشروع ظاهر</span>
+                        </div>
+
+                        {hasActiveFilters && (
+                            <button type="button" onClick={clearFilters}>
+                                مسح الفلاتر
+                            </button>
+                        )}
 
                     </div>
 
@@ -769,28 +1047,37 @@ export default function ManagerDashboard() {
                             <h3>لا توجد مشاريع</h3>
 
                             <p>
-                                لا توجد مشاريع تطابق البحث أو الفلتر الحالي.
+                                {projects.length === 0
+                                    ? 'لم يتم إنشاء أي مشروع حتى الآن.'
+                                    : 'لا توجد مشاريع تطابق البحث أو الفلتر الحالي.'}
                             </p>
 
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setSearch('');
-                                    setStatusFilter('all');
-                                }}
-                            >
-                                عرض كل المشاريع
-                            </button>
+                            {projects.length === 0 ? (
+                                <button
+                                    type="button"
+                                    onClick={openCreateModal}
+                                >
+                                    + إنشاء أول مشروع
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={clearFilters}
+                                >
+                                    عرض كل المشاريع
+                                </button>
+                            )}
 
                         </div>
                     ) : (
                         <div className="projects-grid">
 
-                            {filteredProjects.slice(0, 6).map((project) => {
+                            {filteredProjects.map((project) => {
                                 const projectId = getId(project);
                                 const progress = getCheckpointProgress(project);
                                 const briefUrl = getBriefUrl(project);
                                 const description = getProjectDescription(project);
+                                const overdue = isOverdue(project);
 
                                 return (
                                     <article
@@ -815,6 +1102,19 @@ export default function ManagerDashboard() {
 
                                             <h3>{getProjectName(project)}</h3>
 
+                                            <button
+                                                type="button"
+                                                className="card-delete-button"
+                                                aria-label="حذف المشروع"
+                                                title="حذف المشروع"
+                                                onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    openDeleteModal(project);
+                                                }}
+                                            >
+                                                🗑
+                                            </button>
+
                                         </div>
 
                                         {description && (
@@ -834,7 +1134,13 @@ export default function ManagerDashboard() {
 
                                             <div>
                                                 <span>Deadline</span>
-                                                <strong>
+                                                <strong
+                                                    className={
+                                                        overdue
+                                                            ? 'overdue-text'
+                                                            : ''
+                                                    }
+                                                >
                                                     {formatDate(project?.deadline)}
                                                 </strong>
                                             </div>
@@ -917,11 +1223,7 @@ export default function ManagerDashboard() {
             {showCreateModal && (
                 <div
                     className="modal-overlay"
-                    onMouseDown={() => {
-                        if (!creating) {
-                            setShowCreateModal(false);
-                        }
-                    }}
+                    onMouseDown={closeCreateModal}
                 >
 
                     <div
@@ -934,7 +1236,7 @@ export default function ManagerDashboard() {
                             <button
                                 type="button"
                                 disabled={creating}
-                                onClick={() => setShowCreateModal(false)}
+                                onClick={closeCreateModal}
                             >
                                 ×
                             </button>
@@ -958,6 +1260,7 @@ export default function ManagerDashboard() {
                                         )
                                     }
                                     placeholder="اكتب اسم المشروع"
+                                    disabled={creating}
                                     required
                                 />
                             </div>
@@ -1006,6 +1309,7 @@ export default function ManagerDashboard() {
                                         )
                                     }
                                     placeholder="أي ملاحظات خاصة بالمشروع"
+                                    disabled={creating}
                                 />
                             </div>
 
@@ -1029,17 +1333,19 @@ export default function ManagerDashboard() {
                                     }
                                 >
                                     <option value="">
-                                        اختر الـ Coordinator
+                                        {coordinators.length === 0
+                                            ? 'لا يوجد Coordinators متاحين'
+                                            : 'اختر الـ Coordinator'}
                                     </option>
 
                                     {coordinators.map((coordinator) => (
                                         <option
-                                            key={coordinator._id}
-                                            value={coordinator._id}
+                                            key={getId(coordinator)}
+                                            value={getId(coordinator)}
                                         >
                                             {coordinator.name ||
                                                 coordinator.email ||
-                                                coordinator._id}
+                                                getId(coordinator)}
                                             {coordinator.email
                                                 ? ` — ${coordinator.email}`
                                                 : ''}
@@ -1064,7 +1370,7 @@ export default function ManagerDashboard() {
                                     type="button"
                                     className="cancel-button"
                                     disabled={creating}
-                                    onClick={() => setShowCreateModal(false)}
+                                    onClick={closeCreateModal}
                                 >
                                     إلغاء
                                 </button>
@@ -1072,6 +1378,65 @@ export default function ManagerDashboard() {
                             </div>
 
                         </form>
+
+                    </div>
+
+                </div>
+            )}
+
+
+            {/* Delete Modal */}
+
+            {showDeleteModal && projectToDelete && (
+                <div
+                    className="modal-overlay"
+                    onMouseDown={closeDeleteModal}
+                >
+
+                    <div
+                        className="modal delete-modal"
+                        onMouseDown={(event) => event.stopPropagation()}
+                    >
+
+                        <div className="delete-icon">🗑</div>
+
+                        <h2>حذف المشروع؟</h2>
+
+                        <p>
+                            سيتم حذف مشروع
+                            <strong>
+                                {' '}
+                                {getProjectName(projectToDelete)}
+                                {' '}
+                            </strong>
+                            نهائيًا.
+                            <br />
+                            هذا الإجراء لا يمكن التراجع عنه.
+                        </p>
+
+                        <div className="modal-actions center">
+
+                            <button
+                                type="button"
+                                className="cancel-button"
+                                disabled={deleting}
+                                onClick={closeDeleteModal}
+                            >
+                                إلغاء
+                            </button>
+
+                            <button
+                                type="button"
+                                className="danger-button"
+                                disabled={deleting}
+                                onClick={handleDeleteProject}
+                            >
+                                {deleting
+                                    ? 'جاري الحذف...'
+                                    : 'نعم، حذف المشروع'}
+                            </button>
+
+                        </div>
 
                     </div>
 
@@ -1106,28 +1471,6 @@ export default function ManagerDashboard() {
                     align-items: stretch;
                     gap: 18px;
                     margin-bottom: 25px;
-                }
-
-                .page-kicker {
-                    color: #94a3b8;
-                    font-size: 11px;
-                    font-weight: 900;
-                    letter-spacing: 2px;
-                    margin-bottom: 7px;
-                }
-
-                .page-header h1 {
-                    margin: 0;
-                    color: #111827;
-                    font-size: 34px;
-                    font-weight: 900;
-                }
-
-                .page-header p {
-                    margin: 9px 0 0;
-                    color: #64748b;
-                    font-size: 14px;
-                    line-height: 1.8;
                 }
 
                 .header-actions {
@@ -1167,6 +1510,11 @@ export default function ManagerDashboard() {
 
                 .create-button:hover {
                     background: #1f2937;
+                }
+
+                .refresh-button:disabled {
+                    opacity: 0.55;
+                    cursor: not-allowed;
                 }
 
                 /* Alerts */
@@ -1352,6 +1700,8 @@ export default function ManagerDashboard() {
                 /* Projects Section */
 
                 .projects-section {
+                    /* مسافة عشان الـ Navbar الثابت ميغطيش العنوان عند النزول */
+                    scroll-margin-top: 90px;
                     background: #ffffff;
                     border: 1px solid #e8edf4;
                     border-radius: 18px;
@@ -1379,38 +1729,26 @@ export default function ManagerDashboard() {
                     font-size: 10px;
                 }
 
-                .section-header > button {
-                    border: 0;
-                    background: transparent;
-                    color: #475569;
-                    cursor: pointer;
-                    font-family: inherit;
-                    font-size: 10px;
-                    font-weight: 900;
-                }
-
                 /* Filters */
 
-                .filters-panel {
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
+                .filters-card {
                     margin-bottom: 15px;
                 }
 
                 .search-box {
-                    flex: 1;
-                    height: 41px;
                     display: flex;
                     align-items: center;
                     gap: 8px;
+                    height: 41px;
                     border: 1px solid #e2e8f0;
                     border-radius: 9px;
                     padding: 0 11px;
+                    margin-bottom: 10px;
                 }
 
                 .search-box input {
-                    width: 100%;
+                    flex: 1;
+                    min-width: 0;
                     border: 0;
                     outline: 0;
                     background: transparent;
@@ -1427,8 +1765,14 @@ export default function ManagerDashboard() {
                     font-size: 17px;
                 }
 
-                .filters-panel > select {
-                    width: 180px;
+                .filter-row {
+                    display: grid;
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                    gap: 8px;
+                }
+
+                .filter-row select {
+                    width: 100%;
                     height: 41px;
                     border: 1px solid #e2e8f0;
                     border-radius: 9px;
@@ -1438,6 +1782,41 @@ export default function ManagerDashboard() {
                     outline: 0;
                     font-family: inherit;
                     font-size: 10px;
+                }
+
+                /* Results */
+
+                .results-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    margin-bottom: 12px;
+                }
+
+                .results-header > div {
+                    display: flex;
+                    align-items: baseline;
+                    gap: 5px;
+                }
+
+                .results-header strong {
+                    color: #334155;
+                    font-size: 16px;
+                }
+
+                .results-header span {
+                    color: #64748b;
+                    font-size: 11px;
+                }
+
+                .results-header button {
+                    border: 0;
+                    background: transparent;
+                    color: #64748b;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 11px;
+                    font-weight: 800;
                 }
 
                 /* Projects */
@@ -1517,11 +1896,32 @@ export default function ManagerDashboard() {
                 }
 
                 .project-card h3 {
+                    flex: 1;
                     min-width: 0;
                     margin: 0;
                     color: #111827;
                     font-size: 15px;
                     font-weight: 900;
+                }
+
+                .card-delete-button {
+                    width: 26px;
+                    height: 26px;
+                    flex-shrink: 0;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    border: 1px solid #fecdd3;
+                    border-radius: 7px;
+                    background: #fff1f2;
+                    color: #be123c;
+                    cursor: pointer;
+                    font-size: 12px;
+                    transition: background 0.2s ease;
+                }
+
+                .card-delete-button:hover {
+                    background: #ffe4e6;
                 }
 
                 .project-description {
@@ -1555,6 +1955,10 @@ export default function ManagerDashboard() {
                     display: block;
                     color: #475569;
                     font-size: 9px;
+                }
+
+                .overdue-text {
+                    color: #be123c !important;
                 }
 
                 .progress-section {
@@ -1695,33 +2099,17 @@ export default function ManagerDashboard() {
                     box-shadow: 0 25px 70px rgba(15, 23, 42, 0.25);
                 }
 
+                .delete-modal {
+                    width: min(440px, 100%);
+                    text-align: center;
+                }
+
                 .modal-header {
                     display: flex;
                     justify-content: space-between;
                     align-items: flex-start;
                     gap: 15px;
                     margin-bottom: 20px;
-                }
-
-                .modal-kicker {
-                    color: #94a3b8;
-                    font-size: 9px;
-                    font-weight: 900;
-                    letter-spacing: 1.5px;
-                    margin-bottom: 5px;
-                }
-
-                .modal-header h2 {
-                    margin: 0;
-                    color: #111827;
-                    font-size: 19px;
-                    font-weight: 900;
-                }
-
-                .modal-header p {
-                    margin: 5px 0 0;
-                    color: #64748b;
-                    font-size: 10px;
                 }
 
                 .modal-header > button {
@@ -1783,15 +2171,16 @@ export default function ManagerDashboard() {
                     box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.15);
                 }
 
+                .form-group input:disabled,
+                .form-group textarea:disabled,
+                .form-group select:disabled {
+                    background: #f8fafc;
+                    cursor: not-allowed;
+                }
+
                 .form-group textarea {
                     resize: vertical;
                     line-height: 1.7;
-                }
-
-                .form-grid {
-                    display: grid;
-                    grid-template-columns: repeat(2, minmax(0, 1fr));
-                    gap: 13px;
                 }
 
                 .modal-actions {
@@ -1804,8 +2193,13 @@ export default function ManagerDashboard() {
                     margin-top: 20px;
                 }
 
+                .modal-actions.center {
+                    justify-content: center;
+                }
+
                 .cancel-button,
-                .save-button {
+                .save-button,
+                .danger-button {
                     border: 0;
                     border-radius: 9px;
                     padding: 10px 17px;
@@ -1825,10 +2219,41 @@ export default function ManagerDashboard() {
                     color: #ffffff;
                 }
 
+                .danger-button {
+                    background: #be123c;
+                    color: #ffffff;
+                }
+
                 .cancel-button:disabled,
-                .save-button:disabled {
+                .save-button:disabled,
+                .danger-button:disabled {
                     opacity: 0.55;
                     cursor: not-allowed;
+                }
+
+                .delete-icon {
+                    width: 58px;
+                    height: 58px;
+                    margin: 0 auto 13px;
+                    border-radius: 17px;
+                    background: #fff1f2;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 25px;
+                }
+
+                .delete-modal h2 {
+                    margin: 0;
+                    color: #111827;
+                    font-size: 19px;
+                }
+
+                .delete-modal p {
+                    margin: 9px 0 0;
+                    color: #64748b;
+                    font-size: 12px;
+                    line-height: 1.8;
                 }
 
                 /* Responsive */
@@ -1887,21 +2312,12 @@ export default function ManagerDashboard() {
                         grid-template-columns: 1fr;
                     }
 
-                    .filters-panel {
-                        flex-direction: column;
-                        align-items: stretch;
-                    }
-
-                    .filters-panel > select {
-                        width: 100%;
+                    .filter-row {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
                     }
                 }
 
                 @media (max-width: 600px) {
-                    .page-header h1 {
-                        font-size: 27px;
-                    }
-
                     .stats-grid {
                         grid-template-columns: repeat(2, minmax(0, 1fr));
                     }
@@ -1910,12 +2326,13 @@ export default function ManagerDashboard() {
                         grid-column: 1 / -1;
                     }
 
-                    .projects-grid {
+                    .projects-grid,
+                    .filter-row {
                         grid-template-columns: 1fr;
                     }
 
-                    .form-grid {
-                        grid-template-columns: 1fr;
+                    .modal {
+                        padding: 17px;
                     }
                 }
 

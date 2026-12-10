@@ -32,10 +32,7 @@ const {
 // Middleware
 // ======================================================
 
-router.use(
-    authenticateUser,
-    requireManager
-);
+router.use(authenticateUser, requireManager);
 
 
 // ======================================================
@@ -48,11 +45,7 @@ function isValidObjectId(id) {
 
 
 function normalizeDate(value) {
-    if (
-        value === undefined ||
-        value === null ||
-        value === ''
-    ) {
+    if (value === undefined || value === null || value === '') {
         return null;
     }
 
@@ -90,32 +83,19 @@ function buildProjectData(body = {}) {
         }
     });
 
-
     if (body.startDate !== undefined) {
-        data.startDate =
-            normalizeDate(body.startDate);
+        data.startDate = normalizeDate(body.startDate);
     }
-
 
     if (body.deadline !== undefined) {
-        data.deadline =
-            normalizeDate(body.deadline);
+        data.deadline = normalizeDate(body.deadline);
     }
 
-
     if (body.status !== undefined) {
-        const allowedStatuses = [
-            'in-progress',
-            'completed',
-        ];
+        const allowedStatuses = ['in-progress', 'completed'];
 
-        if (
-            allowedStatuses.includes(
-                body.status
-            )
-        ) {
-            data.status =
-                body.status;
+        if (allowedStatuses.includes(body.status)) {
+            data.status = body.status;
         }
     }
 
@@ -123,31 +103,16 @@ function buildProjectData(body = {}) {
 }
 
 
-async function getActiveDesigner(
-    designerId
-) {
-    if (
-        !isValidObjectId(
-            designerId
-        )
-    ) {
+async function getActiveDesigner(designerId) {
+    if (!isValidObjectId(designerId)) {
         return null;
     }
 
     return User.findOne({
         _id: designerId,
-
         role: 'designer',
-
-        status: {
-            $in: [
-                'active',
-                'approved',
-            ],
-        },
-    }).select(
-        '_id name email role status'
-    );
+        status: { $in: ['active', 'approved'] },
+    }).select('_id name email role status');
 }
 
 
@@ -172,11 +137,7 @@ async function notifyUser({
             isRead: false,
         });
     } catch (error) {
-        console.error(
-            '⚠️ Manager notification error:',
-            error.message
-        );
-
+        console.error('⚠️ Manager notification error:', error.message);
         return null;
     }
 }
@@ -186,83 +147,46 @@ async function notifyUser({
 // DASHBOARD
 // ======================================================
 
-router.get(
-    '/dashboard',
-    async (req, res) => {
-        try {
+router.get('/dashboard', async (req, res) => {
+    try {
+        const [
+            totalProjects,
+            completedProjects,
+            inProgressProjects,
+            pendingProjects,
+            projectsWithDeadline,
+            overdueProjects,
+        ] = await Promise.all([
+            Project.countDocuments({}),
+            Project.countDocuments({ status: 'completed' }),
+            Project.countDocuments({ status: 'in-progress' }),
+            Project.countDocuments({ status: 'pending' }),
+            Project.countDocuments({ deadline: { $ne: null } }),
+            Project.countDocuments({
+                deadline: { $lt: new Date() },
+                status: { $ne: 'completed' },
+            }),
+        ]);
 
-            const [
+        return res.status(200).json({
+            success: true,
+            stats: {
                 totalProjects,
                 completedProjects,
                 inProgressProjects,
                 pendingProjects,
                 projectsWithDeadline,
                 overdueProjects,
-            ] = await Promise.all([
-                Project.countDocuments({}),
-
-                Project.countDocuments({
-                    status:
-                        'completed',
-                }),
-
-                Project.countDocuments({
-                    status:
-                        'in-progress',
-                }),
-
-                Project.countDocuments({
-                    status:
-                        'in-progress',
-                }),
-
-                Project.countDocuments({
-                    deadline: {
-                        $ne: null,
-                    },
-                }),
-
-                Project.countDocuments({
-                    deadline: {
-                        $lt: new Date(),
-                    },
-
-                    status: {
-                        $ne: 'completed',
-                    },
-                }),
-            ]);
-
-
-            return res.status(200).json({
-                success: true,
-
-                stats: {
-                    totalProjects,
-                    completedProjects,
-                    inProgressProjects,
-                    pendingProjects,
-
-                    projectsWithDeadline,
-                    overdueProjects,
-                },
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager dashboard error:',
-                error
-            );
-
-            return res.status(500).json({
-                success: false,
-                message:
-                    'Failed to load manager dashboard.',
-            });
-        }
+            },
+        });
+    } catch (error) {
+        console.error('❌ Manager dashboard error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to load manager dashboard.',
+        });
     }
-);
+});
 
 
 // ======================================================
@@ -274,133 +198,71 @@ router.get(
 // GET ALL PROJECTS
 // ======================================================
 
-router.get(
-    '/projects',
-    async (req, res) => {
-        try {
+router.get('/projects', async (req, res) => {
+    try {
+        const projects = await Project.find({})
+            .populate('createdBy', 'name email role')
+            .populate('assignedDesigner', 'name email role')
+            .populate('assignedPresenter', 'name email role')
+            .sort({ createdAt: -1 })
+            .lean();
 
-            const projects =
-                await Project.find({})
-                    .populate(
-                        'createdBy',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    )
-                    .sort({
-                        createdAt: -1,
-                    })
-                    .lean();
-
-
-            return res.status(200).json({
-                success: true,
-                projects,
-                data: projects,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager get projects error:',
-                error
-            );
-
-            return res.status(500).json({
-                success: false,
-                message:
-                    'Failed to load projects.',
-            });
-        }
+        return res.status(200).json({
+            success: true,
+            projects,
+            data: projects,
+        });
+    } catch (error) {
+        console.error('❌ Manager get projects error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to load projects.',
+        });
     }
-);
+});
 
 
 // ======================================================
 // GET SINGLE PROJECT
 // ======================================================
 
-router.get(
-    '/projects/:projectId',
-    async (req, res) => {
-        try {
+router.get('/projects/:projectId', async (req, res) => {
+    try {
+        const { projectId } = req.params;
 
-            const {
-                projectId,
-            } = req.params;
-
-
-            if (
-                !isValidObjectId(
-                    projectId
-                )
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid project ID.',
-                });
-            }
-
-
-            const project =
-                await Project.findById(
-                    projectId
-                )
-                    .populate(
-                        'createdBy',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedCoordinator',
-                        'name email role'
-                    );
-
-
-            if (!project) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Project not found.',
-                });
-            }
-
-
-            return res.status(200).json({
-                success: true,
-                project,
-                data: project,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager get project error:',
-                error
-            );
-
-            return res.status(500).json({
+        if (!isValidObjectId(projectId)) {
+            return res.status(400).json({
                 success: false,
-                message:
-                    'Failed to load project.',
+                message: 'Invalid project ID.',
             });
         }
+
+        const project = await Project.findById(projectId)
+            .populate('createdBy', 'name email role')
+            .populate('assignedDesigner', 'name email role')
+            .populate('assignedPresenter', 'name email role')
+            .populate('assignedCoordinator', 'name email role');
+
+        if (!project) {
+            return res.status(404).json({
+                success: false,
+                message: 'Project not found.',
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            project,
+            data: project,
+        });
+    } catch (error) {
+        console.error('❌ Manager get project error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to load project.',
+        });
     }
-);
+});
 
 
 // ======================================================
@@ -548,6 +410,7 @@ router.use((err, req, res, next) => {
     return next(err);
 });
 
+
 // ======================================================
 // CREATE PROJECT
 // ======================================================
@@ -557,728 +420,431 @@ router.use((err, req, res, next) => {
 // createdBy is ALWAYS taken from req.user.mongoId.
 // ======================================================
 
-router.post(
-    '/projects',
-    async (req, res) => {
-        try {
+router.post('/projects', async (req, res) => {
+    try {
+        const projectData = buildProjectData(req.body);
 
-            const projectData =
-                buildProjectData(
-                    req.body
-                );
-
-
-            if (
-                !projectData.projectName ||
-                !projectData.projectName.trim()
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Project name is required.',
-                });
-            }
-
-
-            if (!isValidObjectId(req.body.coordinatorId)) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'يجب اختيار Coordinator صالح للمشروع.',
-                });
-            }
-
-            const coordinator = await User.findOne({
-                _id: req.body.coordinatorId,
-                role: 'coordinator',
-                status: { $in: ['active', 'approved'] },
-            }).select('_id name email role status');
-
-            if (!coordinator) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'حساب الـ Coordinator المختار غير نشط أو غير معتمد.',
-                });
-            }
-
-            const project =
-                new Project({
-                    ...projectData,
-                    assignedCoordinator: coordinator._id,
-                    createdBy: req.user.mongoId,
-                });
-
-
-            // --------------------------------------------------
-            // Optional initial designer assignment
-            // --------------------------------------------------
-
-            if (
-                req.body.assignedDesigner
-            ) {
-                const designer =
-                    await getActiveDesigner(
-                        req.body.assignedDesigner
-                    );
-
-                if (!designer) {
-                    return res.status(400).json({
-                        success: false,
-                        message:
-                            'Invalid or inactive main designer.',
-                    });
-                }
-
-                project.assignedDesigner =
-                    designer._id;
-
-                project.assignedDesignerId =
-                    String(
-                        designer._id
-                    );
-
-                project.assignedDesignerName =
-                    designer.name;
-            }
-
-
-            // --------------------------------------------------
-            // Optional initial presenter assignment
-            // --------------------------------------------------
-
-            if (
-                req.body.assignedPresenter
-            ) {
-                const presenter =
-                    await getActiveDesigner(
-                        req.body.assignedPresenter
-                    );
-
-                if (!presenter) {
-                    return res.status(400).json({
-                        success: false,
-                        message:
-                            'Invalid or inactive presentation designer.',
-                    });
-                }
-
-                project.assignedPresenter =
-                    presenter._id;
-
-                project.assignedPresenterId =
-                    String(
-                        presenter._id
-                    );
-
-                project.assignedPresenterName =
-                    presenter.name;
-            }
-
-
-            await project.save();
-
-
-            // --------------------------------------------------
-            // Notify Managers / Admins + assigned Coordinator
-            // --------------------------------------------------
-
-            const managerIds = await getManagerIds();
-
-            // المدير/الأدمن (الفاعل بيتستبعد تلقائيًا)
-            await notifyUsers({
-                recipients: managerIds,
-                sender: req.user.mongoId,
-                type: 'project-created',
-                title: 'مشروع جديد',
-                message: `${req.user.name || 'Manager'} أنشأ مشروع جديد: ${project.projectName}`,
-                project: project._id,
-            });
-
-            // المنسق المسؤول فقط
-            await notifyUsers({
-                recipients: [coordinator._id],
-                sender: req.user.mongoId,
-                type: 'project-assigned',
-                title: 'تم إسناد مشروع إليك',
-                message: `${req.user.name || 'Manager'} أسند إليك متابعة مشروع "${project.projectName}".`,
-                project: project._id,
-            });
-
-
-            // --------------------------------------------------
-            // Notify Main Designer
-            // --------------------------------------------------
-
-            if (
-                project.assignedDesigner
-            ) {
-                await notifyUser({
-                    recipient:
-                        project.assignedDesigner,
-
-                    sender:
-                        req.user.mongoId,
-
-                    type:
-                        'project-assigned',
-
-                    title:
-                        'تم تعيين مشروع جديد لك',
-
-                    message:
-                        `تم تعيينك للعمل على مشروع "${project.projectName}".`,
-
-                    project:
-                        project._id,
-
-                    link:
-                        `/designer/projects/${project._id}`,
-                });
-            }
-
-
-            // --------------------------------------------------
-            // Notify Presentation Designer
-            // --------------------------------------------------
-
-            if (
-                project.assignedPresenter
-            ) {
-                await notifyUser({
-                    recipient:
-                        project.assignedPresenter,
-
-                    sender:
-                        req.user.mongoId,
-
-                    type:
-                        'presentation-assigned',
-
-                    title:
-                        'تم تعيين Presentation جديدة لك',
-
-                    message:
-                        `تم تعيينك للعمل على Presentation الخاصة بمشروع "${project.projectName}".`,
-
-                    project:
-                        project._id,
-
-                    link:
-                        `/designer/projects/${project._id}`,
-                });
-            }
-
-
-            const createdProject =
-                await Project.findById(
-                    project._id
-                )
-                    .populate(
-                        'createdBy',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedCoordinator',
-                        'name email role'
-                    );
-
-
-            return res.status(201).json({
-                success: true,
-
-                message:
-                    'Project created successfully.',
-
-                project:
-                    createdProject,
-
-                data:
-                    createdProject,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager create project error:',
-                error
-            );
-
-            return res.status(500).json({
+        if (!projectData.projectName || !projectData.projectName.trim()) {
+            return res.status(400).json({
                 success: false,
-                message:
-                    'Failed to create project.',
+                message: 'Project name is required.',
             });
         }
+
+        if (!isValidObjectId(req.body.coordinatorId)) {
+            return res.status(400).json({
+                success: false,
+                message: 'يجب اختيار Coordinator صالح للمشروع.',
+            });
+        }
+
+        const coordinator = await User.findOne({
+            _id: req.body.coordinatorId,
+            role: 'coordinator',
+            status: { $in: ['active', 'approved'] },
+        }).select('_id name email role status');
+
+        if (!coordinator) {
+            return res.status(400).json({
+                success: false,
+                message: 'حساب الـ Coordinator المختار غير نشط أو غير معتمد.',
+            });
+        }
+
+        const project = new Project({
+            ...projectData,
+            assignedCoordinator: coordinator._id,
+            createdBy: req.user.mongoId,
+        });
+
+        // --------------------------------------------------
+        // Optional initial designer assignment
+        // --------------------------------------------------
+
+        if (req.body.assignedDesigner) {
+            const designer = await getActiveDesigner(req.body.assignedDesigner);
+
+            if (!designer) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid or inactive main designer.',
+                });
+            }
+
+            project.assignedDesigner = designer._id;
+            project.assignedDesignerId = String(designer._id);
+            project.assignedDesignerName = designer.name;
+        }
+
+        // --------------------------------------------------
+        // Optional initial presenter assignment
+        // --------------------------------------------------
+
+        if (req.body.assignedPresenter) {
+            const presenter = await getActiveDesigner(req.body.assignedPresenter);
+
+            if (!presenter) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid or inactive presentation designer.',
+                });
+            }
+
+            project.assignedPresenter = presenter._id;
+            project.assignedPresenterId = String(presenter._id);
+            project.assignedPresenterName = presenter.name;
+        }
+
+        await project.save();
+
+        // --------------------------------------------------
+        // Notify Managers / Admins + assigned Coordinator
+        // --------------------------------------------------
+
+        const managerIds = await getManagerIds();
+
+        // المدير/الأدمن (الفاعل بيتستبعد تلقائيًا)
+        await notifyUsers({
+            recipients: managerIds,
+            sender: req.user.mongoId,
+            type: 'project-created',
+            title: 'مشروع جديد',
+            message: `${req.user.name || 'Manager'} أنشأ مشروع جديد: ${project.projectName}`,
+            project: project._id,
+        });
+
+        // المنسق المسؤول فقط
+        await notifyUsers({
+            recipients: [coordinator._id],
+            sender: req.user.mongoId,
+            type: 'project-assigned',
+            title: 'تم إسناد مشروع إليك',
+            message: `${req.user.name || 'Manager'} أسند إليك متابعة مشروع "${project.projectName}".`,
+            project: project._id,
+        });
+
+        // --------------------------------------------------
+        // Notify Main Designer
+        // --------------------------------------------------
+
+        if (project.assignedDesigner) {
+            await notifyUser({
+                recipient: project.assignedDesigner,
+                sender: req.user.mongoId,
+                type: 'project-assigned',
+                title: 'تم تعيين مشروع جديد لك',
+                message: `تم تعيينك للعمل على مشروع "${project.projectName}".`,
+                project: project._id,
+                link: `/designer/projects/${project._id}`,
+            });
+        }
+
+        // --------------------------------------------------
+        // Notify Presentation Designer
+        // --------------------------------------------------
+
+        if (project.assignedPresenter) {
+            await notifyUser({
+                recipient: project.assignedPresenter,
+                sender: req.user.mongoId,
+                type: 'presentation-assigned',
+                title: 'تم تعيين Presentation جديدة لك',
+                message: `تم تعيينك للعمل على Presentation الخاصة بمشروع "${project.projectName}".`,
+                project: project._id,
+                link: `/designer/projects/${project._id}`,
+            });
+        }
+
+        const createdProject = await Project.findById(project._id)
+            .populate('createdBy', 'name email role')
+            .populate('assignedDesigner', 'name email role')
+            .populate('assignedPresenter', 'name email role')
+            .populate('assignedCoordinator', 'name email role');
+
+        return res.status(201).json({
+            success: true,
+            message: 'Project created successfully.',
+            project: createdProject,
+            data: createdProject,
+        });
+    } catch (error) {
+        console.error('❌ Manager create project error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to create project.',
+        });
     }
-);
+});
 
 
 // ======================================================
 // UPDATE PROJECT
 // ======================================================
 
-router.put(
-    '/projects/:projectId',
-    async (req, res) => {
-        try {
+router.put('/projects/:projectId', async (req, res) => {
+    try {
+        const { projectId } = req.params;
 
-            const {
-                projectId,
-            } = req.params;
-
-
-            if (
-                !isValidObjectId(
-                    projectId
-                )
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid project ID.',
-                });
-            }
-
-
-            const project =
-                await Project.findById(
-                    projectId
-                );
-
-
-            if (!project) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Project not found.',
-                });
-            }
-
-
-            const updateData =
-                buildProjectData(
-                    req.body
-                );
-
-
-            if (
-                updateData.projectName !==
-                    undefined &&
-                !updateData.projectName.trim()
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Project name cannot be empty.',
-                });
-            }
-
-
-            const prevDesigner = String(project.assignedDesigner || '');
-            const prevPresenter = String(project.assignedPresenter || '');
-
-
-            Object.assign(
-                project,
-                updateData
-            );
-
-
-            // --------------------------------------------------
-            // Optional main designer assignment
-            // --------------------------------------------------
-
-            if (
-                req.body.assignedDesigner !==
-                undefined
-            ) {
-                if (
-                    req.body.assignedDesigner
-                ) {
-                    const designer =
-                        await getActiveDesigner(
-                            req.body.assignedDesigner
-                        );
-
-                    if (!designer) {
-                        return res.status(400).json({
-                            success: false,
-                            message:
-                                'Invalid or inactive main designer.',
-                        });
-                    }
-
-                    project.assignedDesigner =
-                        designer._id;
-
-                    project.assignedDesignerId =
-                        String(
-                            designer._id
-                        );
-
-                    project.assignedDesignerName =
-                        designer.name;
-
-                } else {
-                    project.assignedDesigner =
-                        null;
-
-                    project.assignedDesignerId =
-                        '';
-
-                    project.assignedDesignerName =
-                        '';
-                }
-            }
-
-
-            // --------------------------------------------------
-            // Optional presentation designer assignment
-            // --------------------------------------------------
-
-            if (
-                req.body.assignedPresenter !==
-                undefined
-            ) {
-                if (
-                    req.body.assignedPresenter
-                ) {
-                    const presenter =
-                        await getActiveDesigner(
-                            req.body.assignedPresenter
-                        );
-
-                    if (!presenter) {
-                        return res.status(400).json({
-                            success: false,
-                            message:
-                                'Invalid or inactive presentation designer.',
-                        });
-                    }
-
-                    project.assignedPresenter =
-                        presenter._id;
-
-                    project.assignedPresenterId =
-                        String(
-                            presenter._id
-                        );
-
-                    project.assignedPresenterName =
-                        presenter.name;
-
-                } else {
-                    project.assignedPresenter =
-                        null;
-
-                    project.assignedPresenterId =
-                        '';
-
-                    project.assignedPresenterName =
-                        '';
-                }
-            }
-
-
-            await project.save();
-
-
-            // --------------------------------------------------
-            // Notifications
-            // --------------------------------------------------
-
-            const justAssigned = [];
-
-            if (project.assignedDesigner && String(project.assignedDesigner) !== prevDesigner) {
-                justAssigned.push(String(project.assignedDesigner));
-
-                await notifyUsers({
-                    recipients: [project.assignedDesigner],
-                    sender: req.user.mongoId,
-                    type: 'project-assigned',
-                    title: 'تم تكليفك بمشروع',
-                    message: `${req.user.name} كلّفك بالعمل على مشروع "${project.projectName}".`,
-                    project: project._id,
-                });
-            }
-
-            if (project.assignedPresenter && String(project.assignedPresenter) !== prevPresenter) {
-                justAssigned.push(String(project.assignedPresenter));
-
-                await notifyUsers({
-                    recipients: [project.assignedPresenter],
-                    sender: req.user.mongoId,
-                    type: 'presentation-assigned',
-                    title: 'تم تكليفك بعمل Presentation',
-                    message: `${req.user.name} كلّفك بعمل الـ Presentation لمشروع "${project.projectName}".`,
-                    project: project._id,
-                });
-            }
-
-            await notifyUsers({
-                recipients: [
-                    project.assignedDesigner,
-                    project.assignedPresenter,
-                    project.assignedCoordinator,
-                ].filter((id) => id && !justAssigned.includes(String(id))),
-                sender: req.user.mongoId,
-                type: 'project-updated',
-                title: 'تم تحديث مشروع',
-                message: `${req.user.name} حدّث المشروع "${project.projectName}".`,
-                project: project._id,
-            });
-
-
-            const updatedProject =
-                await Project.findById(
-                    project._id
-                )
-                    .populate(
-                        'createdBy',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    );
-
-
-            return res.status(200).json({
-                success: true,
-
-                message:
-                    'Project updated successfully.',
-
-                project:
-                    updatedProject,
-
-                data:
-                    updatedProject,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager update project error:',
-                error
-            );
-
-            return res.status(500).json({
+        if (!isValidObjectId(projectId)) {
+            return res.status(400).json({
                 success: false,
-                message:
-                    'Failed to update project.',
+                message: 'Invalid project ID.',
             });
         }
+
+        const project = await Project.findById(projectId);
+
+        if (!project) {
+            return res.status(404).json({
+                success: false,
+                message: 'Project not found.',
+            });
+        }
+
+        const updateData = buildProjectData(req.body);
+
+        if (
+            updateData.projectName !== undefined &&
+            !updateData.projectName.trim()
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Project name cannot be empty.',
+            });
+        }
+
+        const prevDesigner = String(project.assignedDesigner || '');
+        const prevPresenter = String(project.assignedPresenter || '');
+
+        Object.assign(project, updateData);
+
+        // --------------------------------------------------
+        // Optional main designer assignment
+        // --------------------------------------------------
+
+        if (req.body.assignedDesigner !== undefined) {
+            if (req.body.assignedDesigner) {
+                const designer = await getActiveDesigner(req.body.assignedDesigner);
+
+                if (!designer) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Invalid or inactive main designer.',
+                    });
+                }
+
+                project.assignedDesigner = designer._id;
+                project.assignedDesignerId = String(designer._id);
+                project.assignedDesignerName = designer.name;
+            } else {
+                project.assignedDesigner = null;
+                project.assignedDesignerId = '';
+                project.assignedDesignerName = '';
+            }
+        }
+
+        // --------------------------------------------------
+        // Optional presentation designer assignment
+        // --------------------------------------------------
+
+        if (req.body.assignedPresenter !== undefined) {
+            if (req.body.assignedPresenter) {
+                const presenter = await getActiveDesigner(req.body.assignedPresenter);
+
+                if (!presenter) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Invalid or inactive presentation designer.',
+                    });
+                }
+
+                project.assignedPresenter = presenter._id;
+                project.assignedPresenterId = String(presenter._id);
+                project.assignedPresenterName = presenter.name;
+            } else {
+                project.assignedPresenter = null;
+                project.assignedPresenterId = '';
+                project.assignedPresenterName = '';
+            }
+        }
+
+        await project.save();
+
+        // --------------------------------------------------
+        // Notifications
+        // --------------------------------------------------
+
+        const justAssigned = [];
+
+        if (project.assignedDesigner && String(project.assignedDesigner) !== prevDesigner) {
+            justAssigned.push(String(project.assignedDesigner));
+
+            await notifyUsers({
+                recipients: [project.assignedDesigner],
+                sender: req.user.mongoId,
+                type: 'project-assigned',
+                title: 'تم تكليفك بمشروع',
+                message: `${req.user.name} كلّفك بالعمل على مشروع "${project.projectName}".`,
+                project: project._id,
+            });
+        }
+
+        if (project.assignedPresenter && String(project.assignedPresenter) !== prevPresenter) {
+            justAssigned.push(String(project.assignedPresenter));
+
+            await notifyUsers({
+                recipients: [project.assignedPresenter],
+                sender: req.user.mongoId,
+                type: 'presentation-assigned',
+                title: 'تم تكليفك بعمل Presentation',
+                message: `${req.user.name} كلّفك بعمل الـ Presentation لمشروع "${project.projectName}".`,
+                project: project._id,
+            });
+        }
+
+        await notifyUsers({
+            recipients: [
+                project.assignedDesigner,
+                project.assignedPresenter,
+                project.assignedCoordinator,
+            ].filter((id) => id && !justAssigned.includes(String(id))),
+            sender: req.user.mongoId,
+            type: 'project-updated',
+            title: 'تم تحديث مشروع',
+            message: `${req.user.name} حدّث المشروع "${project.projectName}".`,
+            project: project._id,
+        });
+
+        const updatedProject = await Project.findById(project._id)
+            .populate('createdBy', 'name email role')
+            .populate('assignedDesigner', 'name email role')
+            .populate('assignedPresenter', 'name email role');
+
+        return res.status(200).json({
+            success: true,
+            message: 'Project updated successfully.',
+            project: updatedProject,
+            data: updatedProject,
+        });
+    } catch (error) {
+        console.error('❌ Manager update project error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to update project.',
+        });
     }
-);
+});
 
 
 // ======================================================
 // DELETE PROJECT
 // ======================================================
 
-router.delete(
-    '/projects/:projectId',
-    async (req, res) => {
-        try {
+router.delete('/projects/:projectId', async (req, res) => {
+    try {
+        const { projectId } = req.params;
 
-            const {
-                projectId,
-            } = req.params;
-
-
-            if (
-                !isValidObjectId(
-                    projectId
-                )
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid project ID.',
-                });
-            }
-
-
-            const project =
-                await Project.findById(
-                    projectId
-                );
-
-
-            if (!project) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Project not found.',
-                });
-            }
-
-
-            await Project.findByIdAndDelete(
-                projectId
-            );
-
-
-            return res.status(200).json({
-                success: true,
-
-                message:
-                    'Project deleted successfully.',
-
-                projectId,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager delete project error:',
-                error
-            );
-
-            return res.status(500).json({
+        if (!isValidObjectId(projectId)) {
+            return res.status(400).json({
                 success: false,
-                message:
-                    'Failed to delete project.',
+                message: 'Invalid project ID.',
             });
         }
+
+        const project = await Project.findById(projectId);
+
+        if (!project) {
+            return res.status(404).json({
+                success: false,
+                message: 'Project not found.',
+            });
+        }
+
+        await Project.findByIdAndDelete(projectId);
+
+        // امسح الإشعارات المرتبطة بالمشروع المحذوف
+        await Notification.deleteMany({ project: projectId }).catch((err) =>
+            console.error('⚠️ Cleanup notifications error:', err.message)
+        );
+
+        return res.status(200).json({
+            success: true,
+            message: 'Project deleted successfully.',
+            projectId,
+        });
+    } catch (error) {
+        console.error('❌ Manager delete project error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to delete project.',
+        });
     }
-);
+});
 
 
 // ======================================================
 // UPDATE PROJECT STATUS
 // ======================================================
 
-router.put(
-    '/projects/:projectId/status',
-    async (req, res) => {
-        try {
+router.put('/projects/:projectId/status', async (req, res) => {
+    try {
+        const { projectId } = req.params;
+        const { status } = req.body;
 
-            const {
-                projectId,
-            } = req.params;
+        const allowedStatuses = ['in-progress', 'completed'];
 
-            const {
-                status,
-            } = req.body;
-
-
-            const allowedStatuses = [
-                'in-progress',
-                'completed',
-            ];
-
-
-            if (
-                !allowedStatuses.includes(
-                    status
-                )
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid project status.',
-                });
-            }
-
-
-            if (status === 'completed') {
-                return res.status(400).json({
-                    success: false,
-                    message: 'استخدم زر Finished لإنهاء المشروع بعد اعتماد كل الـ Checkpoints.',
-                });
-            }
-
-
-            const project =
-                await Project.findById(
-                    projectId
-                );
-
-
-            if (!project) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Project not found.',
-                });
-            }
-
-
-            const previousStatus =
-                project.status;
-
-
-            project.status =
-                status;
-
-
-            await project.save();
-
-
-            // Avoid unused variable warning in
-            // environments enforcing no-unused-vars.
-            void previousStatus;
-
-
-            const updatedProject =
-                await Project.findById(
-                    project._id
-                )
-                    .populate(
-                        'createdBy',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    );
-
-
-            return res.status(200).json({
-                success: true,
-
-                message:
-                    'Project status updated successfully.',
-
-                project:
-                    updatedProject,
-
-                data:
-                    updatedProject,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager project status error:',
-                error
-            );
-
-            return res.status(500).json({
+        if (!allowedStatuses.includes(status)) {
+            return res.status(400).json({
                 success: false,
-                message:
-                    'Failed to update project status.',
+                message: 'Invalid project status.',
             });
         }
+
+        if (status === 'completed') {
+            return res.status(400).json({
+                success: false,
+                message: 'استخدم زر Finished لإنهاء المشروع بعد اعتماد كل الـ Checkpoints.',
+            });
+        }
+
+        const project = await Project.findById(projectId);
+
+        if (!project) {
+            return res.status(404).json({
+                success: false,
+                message: 'Project not found.',
+            });
+        }
+
+        const previousStatus = project.status;
+
+        project.status = status;
+
+        await project.save();
+
+        // Avoid unused variable warning in
+        // environments enforcing no-unused-vars.
+        void previousStatus;
+
+        const updatedProject = await Project.findById(project._id)
+            .populate('createdBy', 'name email role')
+            .populate('assignedDesigner', 'name email role')
+            .populate('assignedPresenter', 'name email role');
+
+        return res.status(200).json({
+            success: true,
+            message: 'Project status updated successfully.',
+            project: updatedProject,
+            data: updatedProject,
+        });
+    } catch (error) {
+        console.error('❌ Manager project status error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to update project status.',
+        });
     }
-);
+});
 
 
 // ======================================================
@@ -1290,557 +856,286 @@ router.put(
 // GET DESIGNERS
 // ======================================================
 
-router.get(
-    '/designers',
-    async (req, res) => {
-        try {
+router.get('/designers', async (req, res) => {
+    try {
+        const designers = await User.find({
+            role: 'designer',
+            status: { $in: ['active', 'approved'] },
+        })
+            .select('_id name email role status')
+            .sort({ name: 1 })
+            .lean();
 
-            const designers =
-                await User.find({
-                    role: 'designer',
-
-                    status: {
-                        $in: [
-                            'active',
-                            'approved',
-                        ],
-                    },
-                })
-                    .select(
-                        '_id name email role status'
-                    )
-                    .sort({
-                        name: 1,
-                    })
-                    .lean();
-
-
-            return res.status(200).json({
-                success: true,
-
-                designers,
-
-                users:
-                    designers,
-
-                data:
-                    designers,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager get designers error:',
-                error
-            );
-
-            return res.status(500).json({
-                success: false,
-                message:
-                    'Failed to load designers.',
-            });
-        }
+        return res.status(200).json({
+            success: true,
+            designers,
+            users: designers,
+            data: designers,
+        });
+    } catch (error) {
+        console.error('❌ Manager get designers error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to load designers.',
+        });
     }
-);
+});
 
 
 // ======================================================
 // GET SINGLE DESIGNER
 // ======================================================
 
-router.get(
-    '/designers/:designerId',
-    async (req, res) => {
-        try {
+router.get('/designers/:designerId', async (req, res) => {
+    try {
+        const { designerId } = req.params;
 
-            const {
-                designerId,
-            } = req.params;
-
-
-            if (
-                !isValidObjectId(
-                    designerId
-                )
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid designer ID.',
-                });
-            }
-
-
-            const designer =
-                await User.findOne({
-                    _id: designerId,
-
-                    role: 'designer',
-                })
-                    .select(
-                        '_id name email role status createdAt'
-                    );
-
-
-            if (!designer) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Designer not found.',
-                });
-            }
-
-
-            return res.status(200).json({
-                success: true,
-
-                designer,
-
-                user:
-                    designer,
-
-                data:
-                    designer,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager get designer error:',
-                error
-            );
-
-            return res.status(500).json({
+        if (!isValidObjectId(designerId)) {
+            return res.status(400).json({
                 success: false,
-                message:
-                    'Failed to load designer.',
+                message: 'Invalid designer ID.',
             });
         }
+
+        const designer = await User.findOne({
+            _id: designerId,
+            role: 'designer',
+        }).select('_id name email role status createdAt');
+
+        if (!designer) {
+            return res.status(404).json({
+                success: false,
+                message: 'Designer not found.',
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            designer,
+            user: designer,
+            data: designer,
+        });
+    } catch (error) {
+        console.error('❌ Manager get designer error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to load designer.',
+        });
     }
-);
+});
 
 
 // ======================================================
 // ASSIGN MAIN DESIGNER
 // ======================================================
 
-router.put(
-    '/projects/:projectId/assign-designer',
-    async (req, res) => {
-        try {
+router.put('/projects/:projectId/assign-designer', async (req, res) => {
+    try {
+        const { projectId } = req.params;
+        const { designerId } = req.body;
 
-            const {
-                projectId,
-            } = req.params;
-
-            const {
-                designerId,
-            } = req.body;
-
-
-            if (
-                !isValidObjectId(
-                    projectId
-                )
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message:
-                        'Invalid project ID.',
-                });
-            }
-
-
-            const project =
-                await Project.findById(
-                    projectId
-                );
-
-
-            if (!project) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Project not found.',
-                });
-            }
-
-
-            const designer =
-                await getActiveDesigner(
-                    designerId
-                );
-
-
-            if (!designer) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Active designer not found.',
-                });
-            }
-
-
-            project.assignedDesigner =
-                designer._id;
-
-            project.assignedDesignerId =
-                String(
-                    designer._id
-                );
-
-            project.assignedDesignerName =
-                designer.name;
-
-
-            await project.save();
-
-
-            await notifyUser({
-                recipient:
-                    designer._id,
-
-                sender:
-                    req.user.mongoId,
-
-                type:
-                    'project-assigned',
-
-                title:
-                    'تم تعيين مشروع جديد لك',
-
-                message:
-                    `تم تعيينك للعمل على مشروع "${project.projectName}".`,
-
-                project:
-                    project._id,
-
-                link:
-                    `/designer/projects/${project._id}`,
-            });
-
-
-            const updatedProject =
-                await Project.findById(
-                    project._id
-                )
-                    .populate(
-                        'createdBy',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    );
-
-
-            return res.status(200).json({
-                success: true,
-
-                message:
-                    'Designer assigned successfully.',
-
-                project:
-                    updatedProject,
-
-                data:
-                    updatedProject,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager assign designer error:',
-                error
-            );
-
-            return res.status(500).json({
+        if (!isValidObjectId(projectId)) {
+            return res.status(400).json({
                 success: false,
-                message:
-                    'Failed to assign designer.',
+                message: 'Invalid project ID.',
             });
         }
+
+        const project = await Project.findById(projectId);
+
+        if (!project) {
+            return res.status(404).json({
+                success: false,
+                message: 'Project not found.',
+            });
+        }
+
+        const designer = await getActiveDesigner(designerId);
+
+        if (!designer) {
+            return res.status(404).json({
+                success: false,
+                message: 'Active designer not found.',
+            });
+        }
+
+        project.assignedDesigner = designer._id;
+        project.assignedDesignerId = String(designer._id);
+        project.assignedDesignerName = designer.name;
+
+        await project.save();
+
+        await notifyUser({
+            recipient: designer._id,
+            sender: req.user.mongoId,
+            type: 'project-assigned',
+            title: 'تم تعيين مشروع جديد لك',
+            message: `تم تعيينك للعمل على مشروع "${project.projectName}".`,
+            project: project._id,
+            link: `/designer/projects/${project._id}`,
+        });
+
+        const updatedProject = await Project.findById(project._id)
+            .populate('createdBy', 'name email role')
+            .populate('assignedDesigner', 'name email role')
+            .populate('assignedPresenter', 'name email role');
+
+        return res.status(200).json({
+            success: true,
+            message: 'Designer assigned successfully.',
+            project: updatedProject,
+            data: updatedProject,
+        });
+    } catch (error) {
+        console.error('❌ Manager assign designer error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to assign designer.',
+        });
     }
-);
+});
 
 
 // ======================================================
 // REMOVE MAIN DESIGNER
 // ======================================================
 
-router.put(
-    '/projects/:projectId/remove-designer',
-    async (req, res) => {
-        try {
+router.put('/projects/:projectId/remove-designer', async (req, res) => {
+    try {
+        const { projectId } = req.params;
 
-            const {
-                projectId,
-            } = req.params;
+        const project = await Project.findById(projectId);
 
-
-            const project =
-                await Project.findById(
-                    projectId
-                );
-
-
-            if (!project) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Project not found.',
-                });
-            }
-
-
-            project.assignedDesigner =
-                null;
-
-            project.assignedDesignerId =
-                '';
-
-            project.assignedDesignerName =
-                '';
-
-
-            await project.save();
-
-
-            return res.status(200).json({
-                success: true,
-
-                message:
-                    'Designer removed successfully.',
-
-                project,
-                data:
-                    project,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager remove designer error:',
-                error
-            );
-
-            return res.status(500).json({
+        if (!project) {
+            return res.status(404).json({
                 success: false,
-                message:
-                    'Failed to remove designer.',
+                message: 'Project not found.',
             });
         }
+
+        project.assignedDesigner = null;
+        project.assignedDesignerId = '';
+        project.assignedDesignerName = '';
+
+        await project.save();
+
+        return res.status(200).json({
+            success: true,
+            message: 'Designer removed successfully.',
+            project,
+            data: project,
+        });
+    } catch (error) {
+        console.error('❌ Manager remove designer error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to remove designer.',
+        });
     }
-);
+});
 
 
 // ======================================================
 // ASSIGN PRESENTATION DESIGNER
 // ======================================================
 
-router.put(
-    '/projects/:projectId/assign-presenter',
-    async (req, res) => {
-        try {
+router.put('/projects/:projectId/assign-presenter', async (req, res) => {
+    try {
+        const { projectId } = req.params;
+        const { designerId } = req.body;
 
-            const {
-                projectId,
-            } = req.params;
+        const project = await Project.findById(projectId);
 
-            const {
-                designerId,
-            } = req.body;
-
-
-            const project =
-                await Project.findById(
-                    projectId
-                );
-
-
-            if (!project) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Project not found.',
-                });
-            }
-
-
-            const presenter =
-                await getActiveDesigner(
-                    designerId
-                );
-
-
-            if (!presenter) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Active presentation designer not found.',
-                });
-            }
-
-
-            project.assignedPresenter =
-                presenter._id;
-
-            project.assignedPresenterId =
-                String(
-                    presenter._id
-                );
-
-            project.assignedPresenterName =
-                presenter.name;
-
-
-            await project.save();
-
-
-            await notifyUser({
-                recipient:
-                    presenter._id,
-
-                sender:
-                    req.user.mongoId,
-
-                type:
-                    'presentation-assigned',
-
-                title:
-                    'تم تعيين Presentation جديدة لك',
-
-                message:
-                    `تم تعيينك للعمل على Presentation الخاصة بمشروع "${project.projectName}".`,
-
-                project:
-                    project._id,
-
-                link:
-                    `/designer/projects/${project._id}`,
-            });
-
-
-            const updatedProject =
-                await Project.findById(
-                    project._id
-                )
-                    .populate(
-                        'createdBy',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedDesigner',
-                        'name email role'
-                    )
-                    .populate(
-                        'assignedPresenter',
-                        'name email role'
-                    );
-
-
-            return res.status(200).json({
-                success: true,
-
-                message:
-                    'Presentation designer assigned successfully.',
-
-                project:
-                    updatedProject,
-
-                data:
-                    updatedProject,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager assign presenter error:',
-                error
-            );
-
-            return res.status(500).json({
+        if (!project) {
+            return res.status(404).json({
                 success: false,
-                message:
-                    'Failed to assign presentation designer.',
+                message: 'Project not found.',
             });
         }
+
+        const presenter = await getActiveDesigner(designerId);
+
+        if (!presenter) {
+            return res.status(404).json({
+                success: false,
+                message: 'Active presentation designer not found.',
+            });
+        }
+
+        project.assignedPresenter = presenter._id;
+        project.assignedPresenterId = String(presenter._id);
+        project.assignedPresenterName = presenter.name;
+
+        await project.save();
+
+        await notifyUser({
+            recipient: presenter._id,
+            sender: req.user.mongoId,
+            type: 'presentation-assigned',
+            title: 'تم تعيين Presentation جديدة لك',
+            message: `تم تعيينك للعمل على Presentation الخاصة بمشروع "${project.projectName}".`,
+            project: project._id,
+            link: `/designer/projects/${project._id}`,
+        });
+
+        const updatedProject = await Project.findById(project._id)
+            .populate('createdBy', 'name email role')
+            .populate('assignedDesigner', 'name email role')
+            .populate('assignedPresenter', 'name email role');
+
+        return res.status(200).json({
+            success: true,
+            message: 'Presentation designer assigned successfully.',
+            project: updatedProject,
+            data: updatedProject,
+        });
+    } catch (error) {
+        console.error('❌ Manager assign presenter error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to assign presentation designer.',
+        });
     }
-);
+});
 
 
 // ======================================================
 // REMOVE PRESENTATION DESIGNER
 // ======================================================
 
-router.put(
-    '/projects/:projectId/remove-presenter',
-    async (req, res) => {
-        try {
+router.put('/projects/:projectId/remove-presenter', async (req, res) => {
+    try {
+        const { projectId } = req.params;
 
-            const {
-                projectId,
-            } = req.params;
+        const project = await Project.findById(projectId);
 
-
-            const project =
-                await Project.findById(
-                    projectId
-                );
-
-
-            if (!project) {
-                return res.status(404).json({
-                    success: false,
-                    message:
-                        'Project not found.',
-                });
-            }
-
-
-            project.assignedPresenter =
-                null;
-
-            project.assignedPresenterId =
-                '';
-
-            project.assignedPresenterName =
-                '';
-
-
-            await project.save();
-
-
-            return res.status(200).json({
-                success: true,
-
-                message:
-                    'Presentation designer removed successfully.',
-
-                project,
-                data:
-                    project,
-            });
-
-        } catch (error) {
-
-            console.error(
-                '❌ Manager remove presenter error:',
-                error
-            );
-
-            return res.status(500).json({
+        if (!project) {
+            return res.status(404).json({
                 success: false,
-                message:
-                    'Failed to remove presentation designer.',
+                message: 'Project not found.',
             });
         }
+
+        project.assignedPresenter = null;
+        project.assignedPresenterId = '';
+        project.assignedPresenterName = '';
+
+        await project.save();
+
+        return res.status(200).json({
+            success: true,
+            message: 'Presentation designer removed successfully.',
+            project,
+            data: project,
+        });
+    } catch (error) {
+        console.error('❌ Manager remove presenter error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to remove presentation designer.',
+        });
     }
-);
+});
 
 
 // ======================================================

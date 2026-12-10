@@ -30,7 +30,6 @@ import ManagerProjectDetails from './pages/Manager/ManagerProjectDetails';
 // Account Manager
 // =========================
 import AccountManagerDashboard from './pages/AccountManager/AccountManagerDashboard';
-import AccountManagerProjects from './pages/AccountManager/AccountManagerProjects';
 import AccountManagerProjectDetails from './pages/AccountManager/AccountManagerProjectDetails';
 
 // =========================
@@ -122,9 +121,10 @@ function App() {
                     element={<AccountManagerDashboard />}
                 />
 
+                {/* الرابط القديم يحوّل على قسم المشاريع في الـ Dashboard */}
                 <Route
                     path="/account-manager/projects"
-                    element={<AccountManagerProjects />}
+                    element={<Navigate to="/account-manager/dashboard#projects" replace />}
                 />
 
                 <Route
