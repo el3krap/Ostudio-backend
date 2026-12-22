@@ -2,6 +2,10 @@
 
 const express = require('express');
 const mongoose = require('mongoose');
+const multer = require('multer');
+const path = require('path');
+const cloudinary = require('cloudinary').v2;
+
 
 const router = express.Router();
 
@@ -14,6 +18,13 @@ const {
     authenticateUser,
     requireCoordinator,
 } = require('../middleware/authMiddleware');
+
+cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+    secure: true,
+});
 
 
 // ======================================================
@@ -199,6 +210,112 @@ async function createNotification({
 // ======================================================
 // PROJECTS
 // ======================================================
+
+
+// ======================================================
+// UPLOAD PROJECT BRIEF
+// POST /api/coordinator/projects/upload-brief
+// ======================================================
+
+const MAX_BRIEF_SIZE_BYTES = 4 * 1024 * 1024;
+
+const briefUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_BRIEF_SIZE_BYTES, files: 1 },
+}).single('file');
+
+router.post(
+    '/projects/upload-brief',
+    (req, res, next) => {
+        briefUpload(req, res, (error) => {
+            if (!error) return next();
+
+            if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+                return res.status(413).json({
+                    success: false,
+                    message: 'حجم الملف أكبر من 4 MB. اختر ملفًا أصغر.',
+                });
+            }
+
+            return res.status(400).json({
+                success: false,
+                message: 'تعذر قراءة الملف المرفوع.',
+            });
+        });
+    },
+    async (req, res) => {
+        try {
+            if (!req.file) {
+                return res.status(400).json({ success: false, message: 'لم يتم اختيار ملف.' });
+            }
+
+            const missingConfig = [
+                'CLOUDINARY_CLOUD_NAME',
+                'CLOUDINARY_API_KEY',
+                'CLOUDINARY_API_SECRET',
+            ].filter((key) => !process.env[key]);
+
+            if (missingConfig.length) {
+                console.error('Cloudinary configuration is incomplete:', missingConfig.join(', '));
+                return res.status(503).json({
+                    success: false,
+                    message: 'خدمة رفع الملفات غير مهيأة على الخادم.',
+                });
+            }
+
+            const originalName = Buffer
+                .from(req.file.originalname || 'brief', 'latin1')
+                .toString('utf8');
+
+            const ext = path.extname(originalName).toLowerCase().replace(/[^.a-z0-9]/g, '');
+
+            const baseName = path
+                .basename(originalName, path.extname(originalName))
+                .replace(/[^a-zA-Z0-9_-]/g, '_')
+                .replace(/_+/g, '_')
+                .slice(0, 80) || 'brief';
+
+            const isImage = String(req.file.mimetype || '').startsWith('image/');
+
+            const uploadResult = await new Promise((resolve, reject) => {
+                const stream = cloudinary.uploader.upload_stream(
+                    {
+                        resource_type: isImage ? 'image' : 'raw',
+                        folder: 'ostudio/briefs',
+                        public_id: isImage
+                            ? `${Date.now()}-${baseName}`
+                            : `${Date.now()}-${baseName}${ext}`,
+                        overwrite: false,
+                    },
+                    (error, result) => {
+                        if (error) return reject(error);
+                        if (!result) return reject(new Error('Empty Cloudinary result.'));
+                        resolve(result);
+                    }
+                );
+
+                stream.end(req.file.buffer);
+            });
+
+            return res.status(201).json({
+                success: true,
+                url: uploadResult.secure_url,
+                fileName: originalName,
+                mimeType: req.file.mimetype,
+                size: uploadResult.bytes || req.file.size,
+                publicId: uploadResult.public_id,
+                resourceType: uploadResult.resource_type,
+                format: uploadResult.format || null,
+            });
+        } catch (error) {
+            console.error('Coordinator Cloudinary upload error:', error);
+            return res.status(502).json({
+                success: false,
+                message: 'فشل رفع الملف إلى خدمة التخزين. حاول مرة أخرى.',
+            });
+        }
+    }
+);
 
 
 // ======================================================
