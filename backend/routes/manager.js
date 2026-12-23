@@ -143,6 +143,42 @@ async function notifyUser({
 }
 
 
+// إشعار حذف المشروع
+// project = null لأن المشروع اتحذف خلاص، ومفيش صفحة نفتحها.
+async function notifyProjectDeleted(project, user) {
+    try {
+        const managerIds = await getManagerIds();
+
+        // Set عشان نفس الشخص ميجيلوش الإشعار مرتين
+        const recipients = [
+            ...new Set(
+                [
+                    ...managerIds,
+                    project.createdBy,
+                    project.assignedCoordinator,
+                    project.assignedDesigner,
+                    project.assignedPresenter,
+                ]
+                    .filter(Boolean)
+                    .map(String)
+            ),
+        ].filter((id) => id !== String(user.mongoId));
+
+        await notifyUsers({
+            recipients,
+            sender: user.mongoId,
+            type: 'project-deleted',
+            title: 'تم حذف مشروع',
+            message: `قام ${user.name || 'Manager'} بحذف مشروع "${project.projectName}".`,
+            project: null,
+        });
+    } catch (error) {
+        // فشل الإشعار ميوقعش عملية الحذف
+        console.error('⚠️ Delete notification error:', error.message);
+    }
+}
+
+
 // ======================================================
 // DASHBOARD
 // ======================================================
@@ -766,6 +802,9 @@ router.delete('/projects/:projectId', async (req, res) => {
         await Notification.deleteMany({ project: projectId }).catch((err) =>
             console.error('⚠️ Cleanup notifications error:', err.message)
         );
+
+        // إشعار الحذف (بعد التنظيف عشان ميتمسحش معاه)
+        await notifyProjectDeleted(project, req.user);
 
         return res.status(200).json({
             success: true,

@@ -21,6 +21,7 @@ const NOTIFICATION_TYPES = [
     'presentation-assigned',
     'project-updated',
     'project-completed',
+    'project-deleted',
     'presentation-approved',
 
     // Checkpoint review workflow
