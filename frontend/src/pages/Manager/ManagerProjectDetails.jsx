@@ -28,7 +28,8 @@ import {
     assignDesigner,
     removeDesigner,
     assignPresenter,
-    removePresenter
+    removePresenter,
+    uploadProjectBrief
 } from '../../services/managerService';
 
 import {
@@ -47,6 +48,9 @@ import {
 // رسالة النجاح: تظهر في منتصف الشاشة ثانية واحدة ثم تختفي تدريجيًا خلال ثانية
 const SUCCESS_VISIBLE_MS = 1000;
 const SUCCESS_FADE_MS = 1000;
+
+// أقصى حجم لملف الـ Brief (نفس حد الـ backend)
+const MAX_BRIEF_SIZE_BYTES = 4 * 1024 * 1024;
 
 /* =========================================================
    Helpers
@@ -258,6 +262,7 @@ export default function ManagerProjectDetails() {
     const [successFading, setSuccessFading] = useState(false);
 
     const [isEditing, setIsEditing] = useState(false);
+    const [uploadingBrief, setUploadingBrief] = useState(false);
 
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [showDesignerModal, setShowDesignerModal] = useState(false);
@@ -291,12 +296,6 @@ export default function ManagerProjectDetails() {
         deadline: '',
         managerNotes: '',
         coordinatorNotes: '',
-        renderFileLink: '',
-        renderFileName: '',
-        renderStatus: '',
-        presentationFileLink: '',
-        presentationFileName: '',
-        presenterNote: '',
         status: 'in-progress'
     });
 
@@ -331,12 +330,6 @@ export default function ManagerProjectDetails() {
             deadline: data?.deadline ? String(data.deadline).slice(0, 10) : '',
             managerNotes: data?.managerNotes || '',
             coordinatorNotes: data?.coordinatorNotes || '',
-            renderFileLink: data?.renderFileLink || '',
-            renderFileName: data?.renderFileName || '',
-            renderStatus: data?.renderStatus || '',
-            presentationFileLink: data?.presentationFileLink || '',
-            presentationFileName: data?.presentationFileName || '',
-            presenterNote: data?.presenterNote || '',
             status: data?.status || 'in-progress'
         });
     }, []);
@@ -462,11 +455,54 @@ export default function ManagerProjectDetails() {
     };
 
     /* =====================================================
+       Brief File Upload
+    ===================================================== */
+
+    const handleBriefFile = async (event) => {
+        const input = event.target;
+        const file = input.files?.[0];
+
+        // عشان تقدر تختار نفس الملف تاني
+        input.value = '';
+
+        if (!file) return;
+
+        if (file.size > MAX_BRIEF_SIZE_BYTES) {
+            setError('حجم الملف أكبر من 4 MB.');
+            return;
+        }
+
+        try {
+            setUploadingBrief(true);
+            setError('');
+            setSuccess('');
+
+            const { url, fileName } = await uploadProjectBrief(file);
+
+            setForm((previous) => ({
+                ...previous,
+                brief: url,
+                briefName: fileName
+            }));
+
+            setSuccess('تم رفع الملف. اضغط "حفظ التعديلات" لتأكيد التغيير.');
+        } catch (err) {
+            console.error('Brief upload error:', err);
+
+            setError(err?.message || 'تعذر رفع ملف الـ Brief.');
+        } finally {
+            setUploadingBrief(false);
+        }
+    };
+
+    /* =====================================================
        Save Project
     ===================================================== */
 
     const handleSave = async (event) => {
         event.preventDefault();
+
+        if (uploadingBrief) return;
 
         if (!form.projectName.trim()) {
             setError('اسم المشروع مطلوب.');
@@ -489,13 +525,7 @@ export default function ManagerProjectDetails() {
                 startDate: form.startDate || null,
                 deadline: form.deadline || null,
                 managerNotes: form.managerNotes.trim(),
-                coordinatorNotes: form.coordinatorNotes.trim(),
-                renderFileLink: form.renderFileLink.trim(),
-                renderFileName: form.renderFileName.trim(),
-                renderStatus: form.renderStatus,
-                presentationFileLink: form.presentationFileLink.trim(),
-                presentationFileName: form.presentationFileName.trim(),
-                presenterNote: form.presenterNote.trim()
+                coordinatorNotes: form.coordinatorNotes.trim()
             });
 
             const updatedProject = updated?.project || updated?.data || updated;
@@ -1161,27 +1191,33 @@ export default function ManagerProjectDetails() {
                                     />
                                 </div>
 
-                                <div className="form-group">
-                                    <label>Brief (نص أو رابط)</label>
-                                    <input
-                                        name="brief"
-                                        value={form.brief}
-                                        onChange={handleChange}
-                                        placeholder="Brief"
-                                        dir="ltr"
-                                        disabled={saving}
-                                    />
-                                </div>
-
-                                <div className="form-group">
+                                <div className="form-group full-width">
                                     <label>Brief Name</label>
-                                    <input
-                                        name="briefName"
-                                        value={form.briefName}
-                                        onChange={handleChange}
-                                        placeholder="Brief Name"
-                                        disabled={saving}
-                                    />
+
+                                    <div className="brief-file-row">
+                                        <input
+                                            name="briefName"
+                                            value={form.briefName}
+                                            onChange={handleChange}
+                                            placeholder="Brief Name"
+                                            dir="auto"
+                                            disabled={saving || uploadingBrief}
+                                        />
+
+                                        <label
+                                            className={`brief-file-button ${
+                                                saving || uploadingBrief ? 'disabled' : ''
+                                            }`}
+                                        >
+                                            {uploadingBrief ? 'جاري الرفع...' : 'Choose File'}
+                                            <input
+                                                type="file"
+                                                hidden
+                                                onChange={handleBriefFile}
+                                                disabled={saving || uploadingBrief}
+                                            />
+                                        </label>
+                                    </div>
                                 </div>
 
                                 <div className="form-group full-width">
@@ -1246,77 +1282,13 @@ export default function ManagerProjectDetails() {
                                     />
                                 </div>
 
-                                <div className="form-group">
-                                    <label>Render Status</label>
-                                    <input
-                                        name="renderStatus"
-                                        value={form.renderStatus}
-                                        onChange={handleChange}
-                                        dir="ltr"
-                                        disabled={saving}
-                                    />
-                                </div>
-
-                                <div className="form-group">
-                                    <label>Render File Name</label>
-                                    <input
-                                        name="renderFileName"
-                                        value={form.renderFileName}
-                                        onChange={handleChange}
-                                        disabled={saving}
-                                    />
-                                </div>
-
-                                <div className="form-group">
-                                    <label>Render File Link</label>
-                                    <input
-                                        name="renderFileLink"
-                                        value={form.renderFileLink}
-                                        onChange={handleChange}
-                                        dir="ltr"
-                                        disabled={saving}
-                                    />
-                                </div>
-
-                                <div className="form-group">
-                                    <label>Presentation File Name</label>
-                                    <input
-                                        name="presentationFileName"
-                                        value={form.presentationFileName}
-                                        onChange={handleChange}
-                                        disabled={saving}
-                                    />
-                                </div>
-
-                                <div className="form-group">
-                                    <label>Presentation File Link</label>
-                                    <input
-                                        name="presentationFileLink"
-                                        value={form.presentationFileLink}
-                                        onChange={handleChange}
-                                        dir="ltr"
-                                        disabled={saving}
-                                    />
-                                </div>
-
-                                <div className="form-group full-width">
-                                    <label>Presenter Note</label>
-                                    <textarea
-                                        name="presenterNote"
-                                        value={form.presenterNote}
-                                        onChange={handleChange}
-                                        rows="3"
-                                        disabled={saving}
-                                    />
-                                </div>
-
                                 <div className="form-actions">
 
                                     <button
                                         type="button"
                                         className="cancel-button"
                                         onClick={cancelEdit}
-                                        disabled={saving}
+                                        disabled={saving || uploadingBrief}
                                     >
                                         إلغاء
                                     </button>
@@ -1324,7 +1296,7 @@ export default function ManagerProjectDetails() {
                                     <button
                                         type="submit"
                                         className="save-button"
-                                        disabled={saving}
+                                        disabled={saving || uploadingBrief}
                                     >
                                         {saving ? 'جاري الحفظ...' : 'حفظ التعديلات'}
                                     </button>
@@ -1850,14 +1822,6 @@ export default function ManagerProjectDetails() {
                                             ? 'Render Started ✓'
                                             : 'Start Render'}
                                 </button>
-
-                                {!renderStarted && (
-                                    <small>
-                                        {approvedCount === checkpoints.length
-                                            ? ''
-                                            : ''}
-                                    </small>
-                                )}
 
                             </div>
                         </>
@@ -2591,6 +2555,30 @@ export default function ManagerProjectDetails() {
                 .form-group textarea:disabled,
                 .form-group select:disabled { background: #f8fafc; opacity: 0.7; }
 
+                /* Brief name + Choose File */
+
+                .brief-file-row { display: flex; gap: 8px; }
+                .brief-file-row > input { flex: 1; min-width: 0; }
+
+                .form-group label.brief-file-button {
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    margin: 0;
+                    min-height: 44px;
+                    padding: 0 18px;
+                    border-radius: 10px;
+                    background: #111827;
+                    color: #ffffff;
+                    cursor: pointer;
+                    white-space: nowrap;
+                }
+
+                .form-group label.brief-file-button.disabled {
+                    opacity: 0.55;
+                    cursor: not-allowed;
+                }
+
                 .form-row {
                     grid-column: 1 / -1;
                     display: grid;
@@ -3181,8 +3169,6 @@ export default function ManagerProjectDetails() {
                 .start-render-button.started { background: #16a34a; }
                 .start-render-button:disabled { opacity: 0.5; cursor: not-allowed; }
                 .start-render-button.started:disabled { opacity: 1; cursor: default; }
-
-                .cp-start-render small { color: #94a3b8; font-size: 11px; text-align: center; }
 
                 /* =============================================
                    Files
