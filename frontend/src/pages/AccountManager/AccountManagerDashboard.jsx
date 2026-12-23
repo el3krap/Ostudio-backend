@@ -442,7 +442,7 @@ export default function AccountManagerDashboard() {
                 .am-page button, .am-page input, .am-page select, .am-page textarea { font-family: inherit; }
                 .dashboard-container { width: min(1440px, calc(100% - 48px)); margin: 0 auto; padding: 110px 0 60px; }
                 .header-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 9px; direction: ltr; margin-bottom: 25px; }
-                .header-actions { justify-content: flex-start; }
+                .header-actions { justify-content: flex-end; }
                 .btn { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 15px; background: #fff; color: #334155; font-size: 11px; font-weight: 900; cursor: pointer; }
                 .btn.dark { background: #111827; border-color: #111827; color: #fff; }
                 .am-page button:disabled { opacity: .55; cursor: not-allowed; }
