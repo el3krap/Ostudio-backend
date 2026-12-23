@@ -11,6 +11,48 @@ import {
 
 
 /* =========================================================
+   Error Messages
+   Checks both error.code and error.message, because the
+   service may re-throw a new Error without the Firebase code.
+========================================================= */
+
+const getLoginErrorMessage = (error) => {
+    const text = `${error?.code ?? ''} ${error?.message ?? ''}`;
+
+    if (
+        /auth\/(invalid-credential|invalid-login-credentials|user-not-found|wrong-password)/
+            .test(text)
+    ) {
+        return 'Account Not Found';
+    }
+
+    if (text.includes('auth/invalid-email')) {
+        return 'البريد الإلكتروني غير صحيح.';
+    }
+
+    if (text.includes('auth/user-disabled')) {
+        return 'هذا الحساب تم تعطيله.';
+    }
+
+    if (text.includes('auth/too-many-requests')) {
+        return 'تم إجراء محاولات كثيرة. حاول مرة أخرى لاحقًا.';
+    }
+
+    if (text.includes('auth/network-request-failed')) {
+        return 'تأكد من اتصالك بالإنترنت وحاول مرة أخرى.';
+    }
+
+    // Any other Firebase error: never show the raw text
+    if (text.includes('auth/')) {
+        return 'حدث خطأ أثناء تسجيل الدخول.';
+    }
+
+    // Backend / validation messages are shown as they are
+    return error?.message || 'حدث خطأ أثناء تسجيل الدخول.';
+};
+
+
+/* =========================================================
    Eye Icons
 ========================================================= */
 
@@ -240,63 +282,7 @@ const Login = () => {
                 error
             );
 
-            let message =
-                error?.message ||
-                'حدث خطأ أثناء تسجيل الدخول.';
-
-            /* -------------------------------------------------
-               Firebase Friendly Messages
-            ------------------------------------------------- */
-
-            if (
-                error?.code ===
-                'auth/invalid-credential'
-            ) {
-                message =
-                    'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
-            }
-
-            else if (
-                error?.code ===
-                'auth/invalid-email'
-            ) {
-                message =
-                    'البريد الإلكتروني غير صحيح.';
-            }
-
-            else if (
-                error?.code ===
-                'auth/user-not-found'
-            ) {
-                message =
-                    'لا يوجد حساب بهذا البريد الإلكتروني.';
-            }
-
-            else if (
-                error?.code ===
-                'auth/wrong-password'
-            ) {
-                message =
-                    'كلمة المرور غير صحيحة.';
-            }
-
-            else if (
-                error?.code ===
-                'auth/user-disabled'
-            ) {
-                message =
-                    'هذا الحساب تم تعطيله.';
-            }
-
-            else if (
-                error?.code ===
-                'auth/too-many-requests'
-            ) {
-                message =
-                    'تم إجراء محاولات كثيرة. حاول مرة أخرى لاحقًا.';
-            }
-
-            setError(message);
+            setError(getLoginErrorMessage(error));
 
         } finally {
             setLoading(false);
@@ -355,12 +341,12 @@ const Login = () => {
                 ================================================= */}
 
                 {error && (
-                    <div className="login-error">
+                    <div className="login-error" role="alert">
                         <span className="error-icon">
                             !
                         </span>
 
-                        <span>
+                        <span dir="auto">
                             {error}
                         </span>
                     </div>
