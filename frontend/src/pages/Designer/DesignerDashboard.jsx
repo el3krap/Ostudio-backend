@@ -4,12 +4,11 @@ import React, {
     useCallback,
     useEffect,
     useMemo,
+    useRef,
     useState
 } from 'react';
 
-import {
-    useNavigate
-} from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import Navbar from '../../components/shared/Navbar';
 import Loading from '../../components/shared/Loading';
@@ -19,9 +18,7 @@ import {
     logoutUser
 } from '../../services/authService';
 
-import {
-    getMyProjects
-} from '../../services/designerService';
+import { getMyProjects } from '../../services/designerService';
 
 
 /* =========================================================
@@ -31,12 +28,7 @@ import {
 function getId(item) {
     if (!item) return '';
 
-    return (
-        item._id ||
-        item.id ||
-        item.mongoId ||
-        ''
-    );
+    return item._id || item.id || item.mongoId || '';
 }
 
 function getProjectName(project) {
@@ -48,12 +40,30 @@ function getProjectName(project) {
     );
 }
 
+function formatDate(value) {
+    if (!value) return 'غير محدد';
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) return String(value);
+
+    return date.toLocaleDateString('ar-EG', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+    });
+}
+
+function isCompletedStatus(status) {
+    return ['completed', 'complete', 'done'].includes(status);
+}
+
 function getStatusLabel(status) {
     switch (status) {
         case 'completed':
         case 'complete':
         case 'done':
-            return 'مكتملة';
+            return 'مكتمل';
 
         case 'in-progress':
         case 'in_progress':
@@ -61,104 +71,123 @@ function getStatusLabel(status) {
             return 'جاري التجهيز';
 
         case 'pending':
-            return 'معلقة';
+            return 'معلق';
 
         default:
-            return status || 'غير محددة';
+            return status || 'غير محدد';
     }
 }
 
 function getStatusClass(status) {
-    switch (status) {
-        case 'completed':
-        case 'complete':
-        case 'done':
-            return 'status-completed';
+    if (isCompletedStatus(status)) return 'status-completed';
 
-        case 'in-progress':
-        case 'in_progress':
-        case 'progress':
-            return 'status-progress';
-
-        case 'pending':
-            return 'status-pending';
-
-        default:
-            return 'status-default';
+    if (['in-progress', 'in_progress', 'progress'].includes(status)) {
+        return 'status-progress';
     }
+
+    if (status === 'pending') return 'status-pending';
+
+    return 'status-default';
 }
 
-function getAssignmentType(project) {
-    const assignedDesignerId =
-        project?.assignedDesignerId ||
-        getId(project?.assignedDesigner);
+function isUrl(value) {
+    return /^https?:\/\//i.test(String(value || '').trim());
+}
 
-    const assignedPresenterId =
-        project?.assignedPresenterId ||
-        getId(project?.assignedPresenter);
+/** نص مختصر للوصف (لا يعرض الروابط الخام) */
+function getProjectSummary(project) {
+    const brief = String(project?.brief || '').trim();
 
-    if (
-        assignedDesignerId &&
-        assignedPresenterId &&
-        assignedDesignerId === assignedPresenterId
-    ) {
-        return 'main-and-presentation';
-    }
+    if (brief && !isUrl(brief)) return brief;
 
-    if (assignedDesignerId) {
-        return 'main';
-    }
+    return project?.description || 'لا يوجد وصف للمشروع.';
+}
 
-    if (assignedPresenterId) {
-        return 'presentation';
-    }
+/**
+ * يحدد دور المصمم الحالي في المشروع:
+ * main | presentation | both | assigned
+ * (assigned = المشروع جاي من السيرفر لكن لم نستطع مطابقة الـ ID)
+ */
+function getAssignmentType(project, user) {
+    const userIds = [
+        getId(user),
+        user?.firebaseUid,
+        user?.uid
+    ]
+        .filter(Boolean)
+        .map(String);
+
+    const designerIds = [
+        project?.assignedDesignerId,
+        getId(project?.assignedDesigner),
+        project?.assignedDesigner?.firebaseUid
+    ]
+        .filter(Boolean)
+        .map(String);
+
+    const presenterIds = [
+        project?.assignedPresenterId,
+        getId(project?.assignedPresenter),
+        project?.assignedPresenter?.firebaseUid
+    ]
+        .filter(Boolean)
+        .map(String);
+
+    const isMain = designerIds.some((id) => userIds.includes(id));
+    const isPresenter = presenterIds.some((id) => userIds.includes(id));
+
+    if (isMain && isPresenter) return 'both';
+    if (isMain) return 'main';
+    if (isPresenter) return 'presentation';
 
     return 'assigned';
 }
 
-function getAssignmentLabel(project) {
-    switch (getAssignmentType(project)) {
-        case 'main':
-            return 'Designer';
+/**
+ * حماية إضافية: السيرفر هو المسؤول عن إرجاع مشاريع المصمم فقط،
+ * لكن لو المشروع فيه تعيينات واضحة لمصممين آخرين ومفيش أي ربط
+ * بالمستخدم الحالي، نستبعده.
+ */
+function belongsToUser(project, user) {
+    const type = getAssignmentType(project, user);
 
-        case 'presentation':
-            return 'Presentation Designer';
+    if (type !== 'assigned') return true;
 
-        case 'main-and-presentation':
-            return 'Designer والعرض';
-
-        default:
-            return 'مشروع متعيّن';
-    }
-}
-
-function formatDate(dateValue) {
-    if (!dateValue) {
-        return 'غير محدد';
-    }
-
-    const date = new Date(dateValue);
-
-    if (Number.isNaN(date.getTime())) {
-        return String(dateValue);
-    }
-
-    return date.toLocaleDateString(
-        'ar-EG',
-        {
-            year: 'numeric',
-            month: 'long',
-            day: 'numeric'
-        }
+    const hasExplicitAssignees = Boolean(
+        project?.assignedDesignerId ||
+        project?.assignedPresenterId ||
+        getId(project?.assignedDesigner) ||
+        getId(project?.assignedPresenter)
     );
+
+    // لو مفيش بيانات تعيين نقدر نقارن بيها، نثق في السيرفر
+    return !hasExplicitAssignees;
 }
 
-function isCompletedStatus(status) {
-    return [
-        'completed',
-        'complete',
-        'done'
-    ].includes(status);
+const ROLE_LABELS = {
+    main: 'Designer',
+    presentation: 'Presentation Designer',
+    both: 'Designer والعرض',
+    assigned: 'مشروع متعيّن'
+};
+
+const ROLE_TABS = [
+    { value: 'all', label: 'الكل' },
+    { value: 'main', label: 'مشاريع التصميم' },
+    { value: 'presentation', label: 'مشاريع العروض' },
+    { value: 'both', label: 'تصميم + عرض' }
+];
+
+function isOverdue(project) {
+    if (!project?.deadline || isCompletedStatus(project?.status)) {
+        return false;
+    }
+
+    const deadline = new Date(project.deadline);
+
+    if (Number.isNaN(deadline.getTime())) return false;
+
+    return deadline.getTime() < Date.now();
 }
 
 
@@ -168,13 +197,22 @@ function isCompletedStatus(status) {
 
 export default function DesignerDashboard() {
     const navigate = useNavigate();
+    const location = useLocation();
+
+    // نقطة النزول لما المستخدم يضغط "كل المشاريع"
+    const projectsSectionRef = useRef(null);
 
     const [user, setUser] = useState(null);
     const [projects, setProjects] = useState([]);
+
     const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState('');
-    const [searchTerm, setSearchTerm] = useState('');
-    const [projectFilter, setProjectFilter] = useState('all');
+
+    const [search, setSearch] = useState('');
+    const [roleTab, setRoleTab] = useState('all');
+    const [statusFilter, setStatusFilter] = useState('all');
+    const [sortBy, setSortBy] = useState('deadline');
 
 
     /* =====================================================
@@ -196,100 +234,165 @@ export default function DesignerDashboard() {
 
 
     /* =====================================================
-       Load Projects
+       Load Projects (assigned to me only)
     ===================================================== */
 
-    const loadDashboard = useCallback(async () => {
-        try {
-            setLoading(true);
-            setError('');
+    const loadProjects = useCallback(
+        async (showLoader = true) => {
+            try {
+                if (showLoader) {
+                    setLoading(true);
+                } else {
+                    setRefreshing(true);
+                }
 
-            const currentUser = verifyUser();
+                setError('');
 
-            if (!currentUser) {
-                return;
+                const currentUser = verifyUser();
+
+                if (!currentUser) return;
+
+                const data = await getMyProjects();
+
+                const list = Array.isArray(data) ? data : [];
+
+                setProjects(
+                    list.filter((project) =>
+                        belongsToUser(project, currentUser)
+                    )
+                );
+            } catch (err) {
+                console.error('Designer Dashboard Error:', err);
+
+                if (err?.status === 401 || err?.status === 403) {
+                    navigate('/login', { replace: true });
+                    return;
+                }
+
+                setError(err?.message || 'تعذر تحميل المشاريع.');
+            } finally {
+                if (showLoader) {
+                    setLoading(false);
+                } else {
+                    setRefreshing(false);
+                }
             }
-
-            const data = await getMyProjects();
-
-            setProjects(Array.isArray(data) ? data : []);
-        } catch (err) {
-            console.error('Designer Dashboard Error:', err);
-
-            if (err?.status === 401 || err?.status === 403) {
-                navigate('/login', { replace: true });
-                return;
-            }
-
-            setError(
-                err?.message ||
-                'حدث خطأ أثناء تحميل المشاريع.'
-            );
-        } finally {
-            setLoading(false);
-        }
-    }, [navigate, verifyUser]);
-
+        },
+        [navigate, verifyUser]
+    );
 
     useEffect(() => {
-        loadDashboard();
-    }, [loadDashboard]);
+        loadProjects();
+    }, [loadProjects]);
 
 
     /* =====================================================
-       Search / Filtering
+       Derived data
     ===================================================== */
 
+    const projectsWithRole = useMemo(
+        () =>
+            projects.map((project) => ({
+                project,
+                role: getAssignmentType(project, user)
+            })),
+        [projects, user]
+    );
+
+    const statistics = useMemo(() => {
+        const completed = projects.filter((project) =>
+            isCompletedStatus(project?.status)
+        ).length;
+
+        return {
+            total: projects.length,
+            active: projects.length - completed,
+            completed,
+            overdue: projects.filter(isOverdue).length
+        };
+    }, [projects]);
+
     const filteredProjects = useMemo(() => {
-        const search = searchTerm.trim().toLowerCase();
+        const query = search.trim().toLowerCase();
 
-        return projects.filter((project) => {
-            const projectName =
-                getProjectName(project).toLowerCase();
+        const result = projectsWithRole.filter(({ project, role }) => {
+            if (query) {
+                const searchable = [
+                    getProjectName(project),
+                    project?.brief,
+                    project?.description,
+                    project?.coordinatorNotes
+                ]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
 
-            const brief = (
-                project?.brief ||
-                project?.description ||
-                ''
-            ).toLowerCase();
+                if (!searchable.includes(query)) return false;
+            }
 
-            const matchesSearch =
-                !search ||
-                projectName.includes(search) ||
-                brief.includes(search);
+            if (roleTab !== 'all' && role !== roleTab) return false;
 
-            const assignmentType = getAssignmentType(project);
+            if (statusFilter === 'active') {
+                return !isCompletedStatus(project?.status);
+            }
 
-            const matchesFilter =
-                projectFilter === 'all' ||
-                (projectFilter === 'main' &&
-                    assignmentType === 'main') ||
-                (projectFilter === 'presentation' &&
-                    assignmentType === 'presentation') ||
-                (projectFilter === 'both' &&
-                    assignmentType === 'main-and-presentation') ||
-                (projectFilter === 'completed' &&
-                    isCompletedStatus(project?.status)) ||
-                (projectFilter === 'active' &&
-                    !isCompletedStatus(project?.status));
+            if (statusFilter === 'completed') {
+                return isCompletedStatus(project?.status);
+            }
 
-            return matchesSearch && matchesFilter;
+            if (statusFilter === 'overdue') {
+                return isOverdue(project);
+            }
+
+            return true;
         });
-    }, [projects, searchTerm, projectFilter]);
+
+        result.sort((a, b) => {
+            if (sortBy === 'name') {
+                return getProjectName(a.project).localeCompare(
+                    getProjectName(b.project),
+                    'ar'
+                );
+            }
+
+            if (sortBy === 'newest') {
+                return (
+                    new Date(b.project?.createdAt || 0).getTime() -
+                    new Date(a.project?.createdAt || 0).getTime()
+                );
+            }
+
+            // deadline: الأقرب أولًا، وبدون موعد في الآخر
+            return (
+                new Date(a.project?.deadline || '9999-12-31').getTime() -
+                new Date(b.project?.deadline || '9999-12-31').getTime()
+            );
+        });
+
+        return result;
+    }, [projectsWithRole, search, roleTab, statusFilter, sortBy]);
+
+    const hasActiveFilters =
+        Boolean(search) ||
+        roleTab !== 'all' ||
+        statusFilter !== 'all';
+
+    const clearFilters = () => {
+        setSearch('');
+        setRoleTab('all');
+        setStatusFilter('all');
+    };
 
 
     /* =====================================================
-       Navigation
+       Actions
     ===================================================== */
 
     const openProject = (projectId) => {
-        if (!projectId) {
-            return;
-        }
+        if (!projectId) return;
 
         navigate(`/designer/projects/${projectId}`);
     };
-
 
     const handleLogout = async () => {
         try {
@@ -303,6 +406,32 @@ export default function DesignerDashboard() {
 
 
     /* =====================================================
+       Scroll to projects
+    ===================================================== */
+
+    const scrollToProjects = useCallback(() => {
+        projectsSectionRef.current?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start'
+        });
+    }, []);
+
+    // لو الرابط فيه #projects ينزل للمشاريع بعد التحميل
+    useEffect(() => {
+        if (loading || location.hash !== '#projects') return undefined;
+
+        const timer = setTimeout(scrollToProjects, 100);
+
+        return () => clearTimeout(timer);
+    }, [loading, location.hash, location.key, scrollToProjects]);
+
+    const showAllProjects = () => {
+        clearFilters();
+        scrollToProjects();
+    };
+
+
+    /* =====================================================
        Loading
     ===================================================== */
 
@@ -310,7 +439,7 @@ export default function DesignerDashboard() {
         return (
             <Loading
                 fullScreen
-                message="Designer..."
+                message="جاري تحميل مشاريعك..."
             />
         );
     }
@@ -329,20 +458,30 @@ export default function DesignerDashboard() {
                 title="OSTUDIO"
             />
 
+            <main className="projects-container">
 
-            <main className="dashboard-container">
+                {/* Header */}
 
-                {/* Refresh */}
+                <section className="page-header">
 
-                <div className="top-actions">
+                    <div>
+                        <h1>مشاريعي</h1>
+                        <p>
+                            المشاريع المطلوبة منك فقط، سواء كمصمم
+                            للمشروع أو للعرض.
+                        </p>
+                    </div>
+
                     <button
                         type="button"
-                        className="refresh-btn"
-                        onClick={loadDashboard}
+                        className="refresh-button"
+                        disabled={refreshing}
+                        onClick={() => loadProjects(false)}
                     >
-                        تحديث البيانات
+                        {refreshing ? 'جاري التحديث...' : 'تحديث'}
                     </button>
-                </div>
+
+                </section>
 
 
                 {/* Error */}
@@ -356,7 +495,7 @@ export default function DesignerDashboard() {
 
                         <button
                             type="button"
-                            onClick={loadDashboard}
+                            onClick={() => loadProjects()}
                         >
                             إعادة المحاولة
                         </button>
@@ -364,156 +503,248 @@ export default function DesignerDashboard() {
                 )}
 
 
-                {/* Projects */}
+                {/* Stats */}
 
-                <section className="content-section">
+                <section className="stats-grid">
 
-                    <div className="section-header">
-                        <h2>مشاريعي</h2>
-
-                        <span className="section-count">
-                            {filteredProjects.length}
-                        </span>
+                    <div className="stat-card">
+                        <span>إجمالي مشاريعي</span>
+                        <strong>{statistics.total}</strong>
                     </div>
 
-
-                    <div className="toolbar">
-
-                        <div className="search-box">
-                            <span>🔎</span>
-
-                            <input
-                                type="text"
-                                placeholder="ابحث عن مشروع..."
-                                value={searchTerm}
-                                onChange={(event) =>
-                                    setSearchTerm(event.target.value)
-                                }
-                            />
-                        </div>
-
-
-                        <select
-                            value={projectFilter}
-                            onChange={(event) =>
-                                setProjectFilter(event.target.value)
-                            }
-                        >
-                            <option value="all">كل المشاريع</option>
-                            <option value="main">مشاريع التصميم</option>
-                            <option value="presentation">مشاريع العروض</option>
-                            <option value="both">تصميم + عرض</option>
-                            <option value="active">المشاريع النشطة</option>
-                            <option value="completed">المشاريع المكتملة</option>
-                        </select>
-
+                    <div className="stat-card">
+                        <span>قيد العمل</span>
+                        <strong>{statistics.active}</strong>
                     </div>
 
+                    <div className="stat-card">
+                        <span>مكتملة</span>
+                        <strong>{statistics.completed}</strong>
+                    </div>
 
-                    {filteredProjects.length === 0 ? (
-                        <div className="empty-state">
-
-                            <div className="empty-icon">🎨</div>
-
-                            <h3>لا توجد مشاريع متاحة</h3>
-
-                            <p>
-                                لا يوجد حاليًا أي مشروع متعيّن عليك.
-                            </p>
-
-                            <small>
-                                عندما يقوم الـ Coordinator بتعيينك على
-                                مشروع، سيظهر هنا تلقائيًا.
-                            </small>
-
-                        </div>
-                    ) : (
-                        <div className="projects-grid">
-
-                            {filteredProjects.map((project) => {
-                                const projectId = getId(project);
-
-                                return (
-                                    <article
-                                        className="project-card"
-                                        key={projectId}
-                                        onClick={() =>
-                                            openProject(projectId)
-                                        }
-                                    >
-
-                                        <div className="project-card-top">
-
-                                            <div className="project-folder">
-                                                📁
-                                            </div>
-
-                                            <span
-                                                className={`status-badge ${getStatusClass(
-                                                    project?.status
-                                                )}`}
-                                            >
-                                                {getStatusLabel(
-                                                    project?.status
-                                                )}
-                                            </span>
-
-                                        </div>
-
-
-                                        <h3>
-                                            {getProjectName(project)}
-                                        </h3>
-
-
-                                        <div className="assignment-badge">
-                                            🎨 {getAssignmentLabel(project)}
-                                        </div>
-
-
-                                        <p className="project-brief">
-                                            {project?.brief ||
-                                                project?.description ||
-                                                'لا يوجد وصف للمشروع.'}
-                                        </p>
-
-
-                                        <div className="project-meta">
-
-                                            <div>
-                                                <span>البداية</span>
-                                                <strong>
-                                                    {formatDate(
-                                                        project?.startDate
-                                                    )}
-                                                </strong>
-                                            </div>
-
-                                            <div>
-                                                <span>الموعد النهائي</span>
-                                                <strong>
-                                                    {formatDate(
-                                                        project?.deadline
-                                                    )}
-                                                </strong>
-                                            </div>
-
-                                        </div>
-
-
-                                        <div className="project-card-footer">
-                                            <span>فتح تفاصيل المشروع</span>
-                                            <span className="arrow">←</span>
-                                        </div>
-
-                                    </article>
-                                );
-                            })}
-
-                        </div>
-                    )}
+                    <div className="stat-card warning">
+                        <span>متأخرة</span>
+                        <strong>{statistics.overdue}</strong>
+                    </div>
 
                 </section>
+
+
+                {/* كل المشاريع */}
+
+                <button
+                    type="button"
+                    className="all-projects-button"
+                    onClick={showAllProjects}
+                >
+                    <span className="all-projects-icon" aria-hidden="true">📁</span>
+                    <strong>كل المشاريع</strong>
+                    <b aria-hidden="true">↓</b>
+                </button>
+
+
+                {/* Role tabs */}
+
+                <div
+                    id="projects"
+                    ref={projectsSectionRef}
+                    className="role-tabs"
+                    role="tablist"
+                >
+                    {ROLE_TABS.map((tab) => (
+                        <button
+                            key={tab.value}
+                            type="button"
+                            role="tab"
+                            aria-selected={roleTab === tab.value}
+                            className={roleTab === tab.value ? 'active' : ''}
+                            onClick={() => setRoleTab(tab.value)}
+                        >
+                            {tab.label}
+                        </button>
+                    ))}
+                </div>
+
+
+                {/* Toolbar */}
+
+                <section className="toolbar">
+
+                    <div className="search-box">
+                        <span aria-hidden="true">🔎</span>
+
+                        <input
+                            type="text"
+                            value={search}
+                            placeholder="ابحث باسم المشروع أو الوصف..."
+                            onChange={(event) =>
+                                setSearch(event.target.value)
+                            }
+                        />
+
+                        {search && (
+                            <button
+                                type="button"
+                                aria-label="مسح البحث"
+                                onClick={() => setSearch('')}
+                            >
+                                ×
+                            </button>
+                        )}
+                    </div>
+
+                    <select
+                        value={statusFilter}
+                        onChange={(event) =>
+                            setStatusFilter(event.target.value)
+                        }
+                        aria-label="تصفية حسب الحالة"
+                    >
+                        <option value="all">كل الحالات</option>
+                        <option value="active">قيد العمل</option>
+                        <option value="completed">مكتملة</option>
+                        <option value="overdue">متأخرة</option>
+                    </select>
+
+                    <select
+                        value={sortBy}
+                        onChange={(event) =>
+                            setSortBy(event.target.value)
+                        }
+                        aria-label="ترتيب المشاريع"
+                    >
+                        <option value="deadline">الأقرب موعدًا</option>
+                        <option value="newest">الأحدث</option>
+                        <option value="name">الاسم</option>
+                    </select>
+
+                </section>
+
+
+                {/* Results count */}
+
+                <div className="results-header">
+                    <div>
+                        <strong>{filteredProjects.length}</strong>
+                        <span>مشروع ظاهر</span>
+                    </div>
+
+                    {hasActiveFilters && (
+                        <button type="button" onClick={clearFilters}>
+                            مسح الفلاتر
+                        </button>
+                    )}
+                </div>
+
+
+                {/* Projects */}
+
+                {filteredProjects.length === 0 ? (
+                    <section className="empty-state">
+
+                        <div className="empty-icon">🎨</div>
+
+                        <h2>
+                            {projects.length === 0
+                                ? 'لا توجد مشاريع مطلوبة منك'
+                                : 'لا يوجد مشروع يطابق الفلاتر'}
+                        </h2>
+
+                        <p>
+                            {projects.length === 0
+                                ? 'عندما يعيّنك المنسق على مشروع سيظهر هنا تلقائيًا.'
+                                : 'جرّب تغيير البحث أو مسح الفلاتر.'}
+                        </p>
+
+                        {hasActiveFilters && (
+                            <button
+                                type="button"
+                                className="clear-button"
+                                onClick={clearFilters}
+                            >
+                                مسح الفلاتر
+                            </button>
+                        )}
+
+                    </section>
+                ) : (
+                    <section className="projects-grid">
+
+                        {filteredProjects.map(({ project, role }) => {
+                            const projectId = getId(project);
+                            const overdue = isOverdue(project);
+
+                            return (
+                                <article
+                                    className="project-card"
+                                    key={projectId || getProjectName(project)}
+                                    onClick={() => openProject(projectId)}
+                                >
+
+                                    <div className="card-top">
+
+                                        <span className={`role-badge role-${role}`}>
+                                            {ROLE_LABELS[role]}
+                                        </span>
+
+                                        <span
+                                            className={`status-badge ${getStatusClass(
+                                                project?.status
+                                            )}`}
+                                        >
+                                            {getStatusLabel(project?.status)}
+                                        </span>
+
+                                    </div>
+
+                                    <h2 dir="auto">
+                                        {getProjectName(project)}
+                                    </h2>
+
+                                    <p className="project-summary" dir="auto">
+                                        {getProjectSummary(project)}
+                                    </p>
+
+                                    <div className="project-meta">
+
+                                        <div>
+                                            <span>البداية</span>
+                                            <strong>
+                                                {formatDate(project?.startDate)}
+                                            </strong>
+                                        </div>
+
+                                        <div>
+                                            <span>الموعد النهائي</span>
+                                            <strong
+                                                className={overdue ? 'overdue-text' : ''}
+                                            >
+                                                {formatDate(project?.deadline)}
+                                                {overdue && ' (متأخر)'}
+                                            </strong>
+                                        </div>
+
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        className="open-button"
+                                        onClick={(event) => {
+                                            event.stopPropagation();
+                                            openProject(projectId);
+                                        }}
+                                        disabled={!projectId}
+                                    >
+                                        فتح المشروع
+                                        <span aria-hidden="true">←</span>
+                                    </button>
+
+                                </article>
+                            );
+                        })}
+
+                    </section>
+                )}
 
             </main>
 
@@ -531,35 +762,55 @@ export default function DesignerDashboard() {
                     direction: rtl;
                 }
 
-                .dashboard-container {
+                .projects-container {
                     width: min(1440px, calc(100% - 48px));
                     margin: 0 auto;
-                    padding: 110px 0 50px;
+                    padding: 105px 0 60px;
                 }
 
 
-                /* Refresh (right side in RTL) */
+                /* Header */
 
-                .top-actions {
+                .page-header {
                     display: flex;
-                    justify-content: flex-start;
-                    margin-bottom: 20px;
+                    justify-content: space-between;
+                    align-items: flex-end;
+                    gap: 20px;
+                    margin-bottom: 22px;
                 }
 
-                .refresh-btn {
-                    border: 1px solid #e2e8f0;
-                    cursor: pointer;
-                    border-radius: 10px;
-                    padding: 11px 16px;
+                .page-header h1 {
+                    margin: 0;
+                    font-size: 30px;
+                    font-weight: 900;
+                    color: #111827;
+                }
+
+                .page-header p {
+                    margin: 8px 0 0;
+                    color: #64748b;
                     font-size: 13px;
-                    font-weight: 800;
+                }
+
+                .refresh-button {
+                    border: 1px solid #e2e8f0;
+                    border-radius: 10px;
                     background: #ffffff;
                     color: #334155;
-                    transition: 0.2s;
+                    padding: 10px 16px;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 13px;
+                    font-weight: 800;
                 }
 
-                .refresh-btn:hover {
+                .refresh-button:hover:not(:disabled) {
                     background: #f8fafc;
+                }
+
+                .refresh-button:disabled {
+                    opacity: 0.55;
+                    cursor: not-allowed;
                 }
 
 
@@ -574,7 +825,7 @@ export default function DesignerDashboard() {
                     border: 1px solid #fecdd3;
                     border-radius: 14px;
                     padding: 16px 18px;
-                    margin-bottom: 24px;
+                    margin-bottom: 20px;
                     color: #9f1239;
                 }
 
@@ -590,49 +841,119 @@ export default function DesignerDashboard() {
                 .error-box button {
                     border: 0;
                     background: #9f1239;
-                    color: white;
+                    color: #ffffff;
                     border-radius: 8px;
                     padding: 9px 14px;
                     cursor: pointer;
+                    font-family: inherit;
                     font-weight: 700;
                 }
 
 
-                /* Content */
+                /* Stats */
 
-                .content-section {
+                .stats-grid {
+                    display: grid;
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                    gap: 12px;
+                    margin-bottom: 18px;
+                }
+
+                .stat-card {
                     background: #ffffff;
                     border: 1px solid #e8edf4;
-                    border-radius: 20px;
-                    padding: 24px;
-                    box-shadow: 0 8px 28px rgba(15, 23, 42, 0.035);
+                    border-radius: 14px;
+                    padding: 16px 18px;
                 }
 
-                .section-header {
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: center;
-                    gap: 20px;
-                    margin-bottom: 20px;
+                .stat-card span {
+                    display: block;
+                    color: #64748b;
+                    font-size: 12px;
+                    margin-bottom: 6px;
                 }
 
-                .section-header h2 {
-                    margin: 0;
-                    font-size: 21px;
+                .stat-card strong {
+                    display: block;
+                    color: #1e293b;
+                    font-size: 26px;
                     font-weight: 900;
                 }
 
-                .section-count {
-                    min-width: 34px;
-                    height: 34px;
-                    padding: 0 10px;
-                    border-radius: 10px;
-                    background: #f1f5f9;
+                .stat-card.warning strong {
+                    color: #be123c;
+                }
+
+
+                /* All projects button */
+
+                .all-projects-button {
                     display: flex;
                     align-items: center;
-                    justify-content: center;
+                    gap: 12px;
+                    width: 100%;
+                    margin-bottom: 18px;
+                    padding: 14px 16px;
+                    border: 1px solid #e8edf4;
+                    border-radius: 14px;
+                    background: #ffffff;
+                    color: #111827;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 14px;
+                    text-align: right;
+                }
+
+                .all-projects-button:hover {
+                    border-color: #cbd5e1;
+                    background: #f8fafc;
+                }
+
+                .all-projects-icon {
+                    font-size: 22px;
+                }
+
+                .all-projects-button b {
+                    margin-inline-start: auto;
+                    font-size: 18px;
+                    color: #475569;
+                }
+
+
+                /* Role tabs */
+
+                .role-tabs {
+                    scroll-margin-top: 95px;
+                    display: flex;
+                    gap: 5px;
+                    padding: 5px;
+                    background: #e9eef5;
+                    border-radius: 12px;
+                    margin-bottom: 16px;
+                    overflow-x: auto;
+                }
+
+                .role-tabs button {
+                    border: 0;
+                    background: transparent;
+                    color: #64748b;
+                    cursor: pointer;
+                    padding: 10px 18px;
+                    border-radius: 9px;
+                    font-family: inherit;
                     font-size: 13px;
-                    font-weight: 900;
+                    font-weight: 800;
+                    white-space: nowrap;
+                }
+
+                .role-tabs button:hover {
+                    color: #334155;
+                }
+
+                .role-tabs button.active {
+                    background: #ffffff;
+                    color: #111827;
+                    box-shadow: 0 2px 7px rgba(15, 23, 42, 0.08);
                 }
 
 
@@ -640,8 +961,8 @@ export default function DesignerDashboard() {
 
                 .toolbar {
                     display: flex;
-                    gap: 12px;
-                    margin-bottom: 20px;
+                    gap: 10px;
+                    margin-bottom: 16px;
                 }
 
                 .search-box {
@@ -656,32 +977,78 @@ export default function DesignerDashboard() {
                     background: #ffffff;
                 }
 
-                .search-box span {
-                    font-size: 15px;
-                }
-
                 .search-box input {
-                    width: 100%;
+                    flex: 1;
+                    min-width: 0;
                     border: 0;
                     outline: 0;
-                    font-size: 13px;
                     background: transparent;
-                    direction: rtl;
+                    font-family: inherit;
+                    font-size: 13px;
+                    color: #334155;
+                }
+
+                .search-box button {
+                    border: 0;
+                    background: transparent;
+                    color: #94a3b8;
+                    cursor: pointer;
+                    font-size: 18px;
                 }
 
                 .toolbar select {
-                    width: 190px;
+                    width: 170px;
+                    height: 44px;
                     border: 1px solid #e2e8f0;
                     border-radius: 10px;
                     background: #ffffff;
                     padding: 0 12px;
+                    font-family: inherit;
                     font-size: 13px;
-                    outline: 0;
                     color: #334155;
+                    outline: 0;
                 }
 
 
-                /* Projects */
+                /* Results */
+
+                .results-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    margin-bottom: 14px;
+                }
+
+                .results-header > div {
+                    display: flex;
+                    align-items: baseline;
+                    gap: 6px;
+                }
+
+                .results-header strong {
+                    font-size: 17px;
+                    color: #334155;
+                }
+
+                .results-header span {
+                    color: #64748b;
+                    font-size: 12px;
+                }
+
+                .results-header button {
+                    border: 0;
+                    background: transparent;
+                    color: #475569;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 12px;
+                    font-weight: 800;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                }
+
+
+                /* Cards */
 
                 .projects-grid {
                     display: grid;
@@ -690,15 +1057,14 @@ export default function DesignerDashboard() {
                 }
 
                 .project-card {
+                    display: flex;
+                    flex-direction: column;
+                    background: #ffffff;
                     border: 1px solid #e8edf4;
                     border-radius: 16px;
-                    padding: 18px;
+                    padding: 20px;
                     cursor: pointer;
-                    transition:
-                        transform 0.2s,
-                        box-shadow 0.2s,
-                        border-color 0.2s;
-                    background: #ffffff;
+                    transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
                 }
 
                 .project-card:hover {
@@ -707,105 +1073,45 @@ export default function DesignerDashboard() {
                     box-shadow: 0 14px 30px rgba(15, 23, 42, 0.08);
                 }
 
-                .project-card-top {
+                .card-top {
                     display: flex;
                     justify-content: space-between;
                     align-items: center;
-                    margin-bottom: 16px;
+                    gap: 8px;
+                    margin-bottom: 14px;
                 }
 
-                .project-folder {
-                    width: 42px;
-                    height: 42px;
-                    border-radius: 12px;
-                    background: #f8fafc;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    font-size: 20px;
-                }
-
-                .project-card h3 {
-                    margin: 0 0 10px;
-                    font-size: 17px;
-                    font-weight: 900;
-                    color: #111827;
-                }
-
-                .assignment-badge {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 5px;
+                .role-badge {
+                    border-radius: 8px;
+                    padding: 5px 9px;
+                    font-size: 12px;
+                    font-weight: 800;
                     background: #f1f5f9;
                     color: #475569;
-                    border-radius: 8px;
-                    padding: 5px 8px;
-                    font-size: 11px;
-                    font-weight: 800;
-                    margin-bottom: 12px;
                 }
 
-                .project-brief {
-                    color: #64748b;
-                    font-size: 13px;
-                    line-height: 1.8;
-                    min-height: 46px;
-                    margin: 0 0 15px;
-                    display: -webkit-box;
-                    -webkit-line-clamp: 2;
-                    -webkit-box-orient: vertical;
-                    overflow: hidden;
+                .role-badge.role-main {
+                    background: #ede9fe;
+                    color: #5b21b6;
                 }
 
-                .project-meta {
-                    display: grid;
-                    grid-template-columns: repeat(2, minmax(0, 1fr));
-                    gap: 10px;
-                    border-top: 1px solid #eef2f7;
-                    padding-top: 14px;
+                .role-badge.role-presentation {
+                    background: #cffafe;
+                    color: #155e75;
                 }
 
-                .project-meta span {
-                    display: block;
-                    font-size: 10px;
-                    color: #94a3b8;
-                    margin-bottom: 4px;
+                .role-badge.role-both {
+                    background: #fce7f3;
+                    color: #9d174d;
                 }
-
-                .project-meta strong {
-                    display: block;
-                    font-size: 11px;
-                    color: #334155;
-                }
-
-                .project-card-footer {
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    margin-top: 15px;
-                    padding-top: 13px;
-                    border-top: 1px solid #eef2f7;
-                    color: #64748b;
-                    font-size: 11px;
-                    font-weight: 800;
-                }
-
-                .arrow {
-                    font-size: 17px;
-                    color: #475569;
-                }
-
-
-                /* Status */
 
                 .status-badge {
                     display: inline-flex;
                     align-items: center;
-                    justify-content: center;
                     border-radius: 999px;
-                    padding: 5px 9px;
-                    font-size: 10px;
-                    font-weight: 900;
+                    padding: 5px 10px;
+                    font-size: 12px;
+                    font-weight: 800;
                     white-space: nowrap;
                 }
 
@@ -829,44 +1135,143 @@ export default function DesignerDashboard() {
                     color: #475569;
                 }
 
+                .project-card h2 {
+                    margin: 0 0 8px;
+                    font-size: 18px;
+                    font-weight: 900;
+                    color: #111827;
+                    overflow-wrap: anywhere;
+                }
+
+                .project-summary {
+                    margin: 0 0 16px;
+                    min-height: 46px;
+                    color: #64748b;
+                    font-size: 13px;
+                    line-height: 1.8;
+                    display: -webkit-box;
+                    -webkit-line-clamp: 2;
+                    -webkit-box-orient: vertical;
+                    overflow: hidden;
+                }
+
+                .project-meta {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 10px;
+                    margin-top: auto;
+                    border-top: 1px solid #eef2f7;
+                    padding-top: 14px;
+                }
+
+                .project-meta span {
+                    display: block;
+                    color: #94a3b8;
+                    font-size: 11px;
+                    margin-bottom: 4px;
+                }
+
+                .project-meta strong {
+                    display: block;
+                    color: #334155;
+                    font-size: 12px;
+                }
+
+                .overdue-text {
+                    color: #be123c !important;
+                }
+
+                .open-button {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    width: 100%;
+                    margin-top: 16px;
+                    border: 0;
+                    border-radius: 10px;
+                    background: #111827;
+                    color: #ffffff;
+                    padding: 12px 14px;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 13px;
+                    font-weight: 800;
+                }
+
+                .open-button:hover:not(:disabled) {
+                    background: #000000;
+                }
+
+                .open-button:disabled {
+                    opacity: 0.5;
+                    cursor: not-allowed;
+                }
+
+                .open-button span {
+                    font-size: 17px;
+                }
+
 
                 /* Empty */
 
                 .empty-state {
-                    text-align: center;
-                    padding: 55px 20px;
+                    background: #ffffff;
                     border: 1px dashed #dbe3ed;
-                    border-radius: 14px;
-                    background: #fafbfd;
+                    border-radius: 16px;
+                    padding: 60px 20px;
+                    text-align: center;
                 }
 
                 .empty-icon {
-                    width: 60px;
-                    height: 60px;
+                    width: 64px;
+                    height: 64px;
                     margin: 0 auto 14px;
                     border-radius: 18px;
                     background: #f1f5f9;
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    font-size: 27px;
+                    font-size: 28px;
                 }
 
-                .empty-state h3 {
+                .empty-state h2 {
                     margin: 0;
-                    font-size: 17px;
+                    font-size: 18px;
                     font-weight: 900;
+                    color: #334155;
                 }
 
                 .empty-state p {
-                    margin: 8px 0;
+                    margin: 8px 0 0;
                     color: #64748b;
                     font-size: 13px;
                 }
 
-                .empty-state small {
-                    color: #94a3b8;
-                    font-size: 11px;
+                .clear-button {
+                    margin-top: 16px;
+                    border: 1px solid #dbe3ed;
+                    border-radius: 9px;
+                    background: #ffffff;
+                    color: #475569;
+                    padding: 10px 16px;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 13px;
+                    font-weight: 800;
+                }
+
+
+                /* Focus */
+
+                .designer-dashboard button:focus-visible,
+                .designer-dashboard select:focus-visible {
+                    outline: 2px solid #2563eb;
+                    outline-offset: 2px;
+                }
+
+                .search-box:focus-within {
+                    border-color: #94a3b8;
+                    box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.15);
                 }
 
 
@@ -876,16 +1281,21 @@ export default function DesignerDashboard() {
                     .projects-grid {
                         grid-template-columns: repeat(2, minmax(0, 1fr));
                     }
+
+                    .stats-grid {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
                 }
 
                 @media (max-width: 800px) {
-                    .dashboard-container {
+                    .projects-container {
                         width: calc(100% - 24px);
                         padding-top: 95px;
                     }
 
-                    .projects-grid {
-                        grid-template-columns: 1fr;
+                    .page-header {
+                        flex-direction: column;
+                        align-items: flex-start;
                     }
 
                     .toolbar {
@@ -894,17 +1304,16 @@ export default function DesignerDashboard() {
 
                     .toolbar select {
                         width: 100%;
-                        height: 44px;
                     }
                 }
 
-                @media (max-width: 520px) {
-                    .content-section {
-                        padding: 16px;
+                @media (max-width: 600px) {
+                    .projects-grid {
+                        grid-template-columns: 1fr;
                     }
 
-                    .project-meta {
-                        grid-template-columns: 1fr;
+                    .page-header h1 {
+                        font-size: 25px;
                     }
                 }
 

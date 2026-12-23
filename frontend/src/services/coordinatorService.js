@@ -319,6 +319,17 @@ async function updateProject(
 }
 
 /* =========================================================
+   Delete Project
+========================================================= */
+
+async function deleteProject(projectId) {
+    if (!projectId) throw new Error('معرف المشروع مطلوب.');
+    return coordinatorRequest(`/coordinator/projects/${projectId}`, {
+        method: 'DELETE'
+    });
+}
+
+/* =========================================================
    Update Coordinator Notes
 ========================================================= */
 
@@ -1063,6 +1074,7 @@ export {
     getProjectsByPresenter,
 
     updateProject,
+    deleteProject,
     updateCoordinatorNotes,
     updateProjectStatus,
     completeProject,
@@ -1109,6 +1121,7 @@ export default {
     uploadProjectBrief,
 
     updateProject,
+    deleteProject,
     updateCoordinatorNotes,
     updateProjectStatus,
     completeProject,

@@ -1,523 +1,2379 @@
 // frontend/src/pages/AccountManager/AccountManagerDashboard.jsx
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState
+} from 'react';
+
 import { useLocation, useNavigate } from 'react-router-dom';
+
 import Navbar from '../../components/shared/Navbar';
 import Loading from '../../components/shared/Loading';
-import { getCurrentUser, logoutUser } from '../../services/authService';
+
+import {
+    getCurrentUser,
+    logoutUser
+} from '../../services/authService';
+
 import {
     createProjectWithBrief,
+    deleteMyProject,
     getAccountManagerDashboardData,
     getActiveCoordinators
 } from '../../services/accountManagerService';
-import {
-    getCoordinatorName,
-    getDesignerName,
-    getPresenterName
-} from '../../utils/accountManagerHelpers';
+import { getCoordinatorName } from '../../utils/accountManagerHelpers';
 
+
+/* =========================================================
+   Constants
+========================================================= */
+
+// الحد الأقصى لحجم ملف البريف.
+// لازم يطابق حد الـ backend (4MB بسبب حد Vercel على حجم الطلب).
+// للملفات الأكبر استخدم الرفع المباشر لـ Cloudinary.
 const MAX_BRIEF_SIZE = 4 * 1024 * 1024;
+const MAX_BRIEF_SIZE_LABEL = '4MB';
+
+// رسالة النجاح: تفضل ظاهرة ثانيتين ثم تختفي تدريجيًا على مدار ثانيتين
+const SUCCESS_VISIBLE_MS = 2000;
+const SUCCESS_FADE_MS = 2000;
+
 const EMPTY_FORM = {
-    projectName: '', description: '', startDate: '', deadline: '',
-    managerNotes: '', assignedCoordinator: ''
-};
-const EMPTY_FILTERS = { search: '', status: 'all', assignment: 'all', deadline: 'all' };
-
-const getId = (item) => item?._id || item?.id || item?.mongoId || '';
-const getName = (p) => p?.projectName || p?.name || p?.title || 'مشروع بدون اسم';
-const isUrl = (v) => /^https?:\/\//i.test(String(v || '').trim());
-const isCompleted = (s) => ['completed', 'complete', 'done'].includes(s);
-const isInProgress = (s) => ['in-progress', 'in_progress', 'progress'].includes(s);
-const time = (v, fallback = 0) => new Date(v || fallback).getTime();
-const isOverdue = (p) =>
-    Boolean(p?.deadline) && !isCompleted(p?.status) && time(p.deadline) < Date.now();
-const hasDesigner = (p) =>
-    Boolean(p?.assignedDesigner || p?.assignedDesignerId || getDesignerName(p));
-const hasPresenter = (p) =>
-    Boolean(p?.assignedPresenter || p?.assignedPresenterId || getPresenterName(p));
-
-const getStatus = (s) => {
-    if (isCompleted(s)) return ['مكتمل', 'status-completed'];
-    if (isInProgress(s)) return ['جاري التجهيز', 'status-progress'];
-    if (s === 'pending') return ['معلق', 'status-pending'];
-    return [s || 'غير محدد', 'status-default'];
+    projectName: '',
+    brief: '',
+    briefName: '',
+    briefFile: null,
+    description: '',
+    startDate: '',
+    deadline: '',
+    managerNotes: '',
+    coordinatorId: ''
 };
 
-const formatDate = (value) => {
-    if (!value) return 'غير محدد';
+
+/* =========================================================
+   Helpers
+========================================================= */
+
+function getId(item) {
+    if (!item) return '';
+
+    return (
+        item._id ||
+        item.id ||
+        item.mongoId ||
+        ''
+    );
+}
+
+function getProjectName(project) {
+    return (
+        project?.projectName ||
+        project?.name ||
+        project?.title ||
+        'مشروع بدون اسم'
+    );
+}
+
+function isUrl(value) {
+    return /^https?:\/\//i.test(String(value || '').trim());
+}
+
+// الوصف: بدون اسم ملف البريف. لو مفيش وصف بيرجع فاضي ومبيتعرضش.
+function getProjectDescription(project) {
+    const brief = project?.brief;
+
+    return (
+        project?.description ||
+        project?.managerNotes ||
+        (brief && !isUrl(brief) ? brief : '') ||
+        ''
+    );
+}
+
+// رابط البريف (بيرجع فاضي لو القيمة مش رابط حقيقي).
+function getBriefUrl(project) {
+    const value = String(
+        project?.briefFileUrl ||
+        project?.brief ||
+        ''
+    ).trim();
+
+    return isUrl(value) ? value : '';
+}
+
+function isCompleted(status) {
+    return ['completed', 'complete', 'done'].includes(status);
+}
+
+function isInProgress(status) {
+    return ['in-progress', 'in_progress', 'progress'].includes(status);
+}
+
+function getStatusLabel(status) {
+    if (isCompleted(status)) return 'مكتمل';
+    if (isInProgress(status)) return 'جاري التجهيز';
+    if (status === 'pending') return 'معلق';
+
+    return status || 'غير محدد';
+}
+
+function getStatusClass(status) {
+    if (isCompleted(status)) return 'status-completed';
+    if (isInProgress(status)) return 'status-progress';
+    if (status === 'pending') return 'status-pending';
+
+    return 'status-default';
+}
+
+function formatDate(value) {
+    if (!value) {
+        return 'غير محدد';
+    }
+
     const date = new Date(value);
-    return Number.isNaN(date.getTime())
-        ? String(value)
-        : date.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' });
-};
 
-const getProgress = (project) => {
-    const list = Array.isArray(project?.checkpoints) ? project.checkpoints : [];
-    if (!list.length) return 0;
-    const done = list.filter((c) => c?.isCompleted || c?.reviewStatus === 'approved').length;
-    return Math.round((done / list.length) * 100);
-};
+    if (Number.isNaN(date.getTime())) {
+        return String(value);
+    }
+
+    return date.toLocaleDateString('ar-EG', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric'
+    });
+}
+
+function getCheckpointProgress(project) {
+    const checkpoints = Array.isArray(project?.checkpoints)
+        ? project.checkpoints
+        : [];
+
+    if (checkpoints.length === 0) return 0;
+
+    const completed = checkpoints.filter(
+        (checkpoint) =>
+            Boolean(checkpoint?.isCompleted) ||
+            checkpoint?.reviewStatus === 'approved'
+    ).length;
+
+    return Math.round((completed / checkpoints.length) * 100);
+}
+
+function hasDesigner(project) {
+    return Boolean(
+        project?.assignedDesigner ||
+        project?.assignedDesignerId ||
+        project?.assignedDesignerName
+    );
+}
+
+function hasPresenter(project) {
+    return Boolean(
+        project?.assignedPresenter ||
+        project?.assignedPresenterId ||
+        project?.assignedPresenterName
+    );
+}
+
+function isOverdue(project) {
+    if (!project?.deadline || isCompleted(project?.status)) {
+        return false;
+    }
+
+    const deadline = new Date(project.deadline);
+
+    if (Number.isNaN(deadline.getTime())) return false;
+
+    return deadline.getTime() < Date.now();
+}
+
+
+/* =========================================================
+   Component
+========================================================= */
 
 export default function AccountManagerDashboard() {
     const navigate = useNavigate();
     const location = useLocation();
-    const projectsRef = useRef(null);
+
+    // نقطة النزول لما المستخدم يضغط "كل المشاريع"
+    const projectsSectionRef = useRef(null);
 
     const [user, setUser] = useState(null);
     const [projects, setProjects] = useState([]);
     const [coordinators, setCoordinators] = useState([]);
+
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
-    const [creating, setCreating] = useState(false);
+
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
-    const [fading, setFading] = useState(false);
-    const [filters, setFilters] = useState(EMPTY_FILTERS);
+    const [successFading, setSuccessFading] = useState(false);
+
+    const [search, setSearch] = useState('');
+    const [statusFilter, setStatusFilter] = useState('all');
+    const [assignmentFilter, setAssignmentFilter] = useState('all');
+    const [deadlineFilter, setDeadlineFilter] = useState('all');
     const [sortBy, setSortBy] = useState('newest');
-    const [showModal, setShowModal] = useState(false);
-    const [form, setForm] = useState(EMPTY_FORM);
-    const [briefFile, setBriefFile] = useState(null);
 
-    useEffect(() => {
-        const current = getCurrentUser();
-        if (!current || current.role !== 'account_manager') {
+    const [showCreateModal, setShowCreateModal] = useState(false);
+    const [showDeleteModal, setShowDeleteModal] = useState(false);
+    const [projectToDelete, setProjectToDelete] = useState(null);
+
+    const [creating, setCreating] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+
+    const [form, setForm] = useState({ ...EMPTY_FORM });
+
+
+    /* =====================================================
+       Authentication
+    ===================================================== */
+
+    const verifyUser = useCallback(() => {
+        const currentUser = getCurrentUser();
+
+        if (!currentUser || currentUser.role !== 'account_manager') {
             navigate('/login', { replace: true });
-            return;
+            return null;
         }
-        setUser(current);
+
+        setUser(currentUser);
+
+        return currentUser;
     }, [navigate]);
 
-    const loadData = useCallback(async (silent = false) => {
-        try {
-            silent ? setRefreshing(true) : setLoading(true);
-            setError('');
-            const [result, available] = await Promise.all([
-                getAccountManagerDashboardData(),
-                getActiveCoordinators().catch(() => [])
-            ]);
-            setProjects(Array.isArray(result?.projects) ? result.projects : []);
-            setCoordinators(Array.isArray(available) ? available : []);
-        } catch (err) {
-            console.error(err);
-            if (err?.status === 401 || err?.status === 403) {
-                navigate('/login', { replace: true });
-                return;
+
+    /* =====================================================
+       Load Dashboard + Projects + Coordinators
+    ===================================================== */
+
+    const loadData = useCallback(
+        async (showLoader = true) => {
+            try {
+                if (showLoader) {
+                    setLoading(true);
+                } else {
+                    setRefreshing(true);
+                }
+
+                setError('');
+
+                const currentUser = verifyUser();
+
+                if (!currentUser) {
+                    return;
+                }
+
+                const [
+                    projectsResult,
+                    coordinatorsResult
+                ] = await Promise.all([
+                    getAccountManagerDashboardData(),
+                    // فشل تحميل المنسقين ما يمنعش عرض المشاريع
+                    getActiveCoordinators().catch((err) => {
+                        console.warn('Load coordinators failed:', err);
+                        return [];
+                    })
+                ]);
+
+                setCoordinators(
+                    Array.isArray(coordinatorsResult)
+                        ? coordinatorsResult
+                        : []
+                );
+
+                setProjects(
+                    Array.isArray(projectsResult?.projects)
+                        ? projectsResult.projects
+                        : []
+                );
+            } catch (err) {
+                console.error('Account Manager Dashboard Error:', err);
+
+                if (err?.status === 401 || err?.status === 403) {
+                    navigate('/login', { replace: true });
+                    return;
+                }
+
+                setError(
+                    err?.message ||
+                    'حدث خطأ أثناء تحميل لوحة التحكم.'
+                );
+            } finally {
+                if (showLoader) {
+                    setLoading(false);
+                } else {
+                    setRefreshing(false);
+                }
             }
-            setError(err?.message || 'حدث خطأ أثناء تحميل المشاريع.');
-        } finally {
-            setLoading(false);
-            setRefreshing(false);
-        }
-    }, [navigate]);
+        },
+        [navigate, verifyUser]
+    );
+
 
     useEffect(() => {
-        if (user) loadData();
-    }, [user, loadData]);
+        loadData();
+    }, [loadData]);
 
-    useEffect(() => {
-        if (!success || loading) return undefined;
-        setFading(false);
-        const fade = setTimeout(() => setFading(true), 2000);
-        const hide = setTimeout(() => setSuccess(''), 4000);
-        return () => {
-            clearTimeout(fade);
-            clearTimeout(hide);
-        };
-    }, [success, loading]);
+
+    /* =====================================================
+       Scroll To Projects
+       - زرار "كل المشاريع" بينزل لقسم المشاريع
+       - كمان لو الرابط فيه #projects بينزل تلقائيًا بعد التحميل
+    ===================================================== */
 
     const scrollToProjects = useCallback(() => {
-        projectsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        projectsSectionRef.current?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start'
+        });
     }, []);
 
     useEffect(() => {
-        if (loading || location.hash !== '#projects') return undefined;
-        const timer = setTimeout(scrollToProjects, 100);
-        return () => clearTimeout(timer);
-    }, [loading, location.hash, location.key, scrollToProjects]);
-
-    const stats = [
-        ['📁', 'إجمالي المشاريع', projects.length],
-        ['🔄', 'جاري التجهيز', projects.filter((p) => isInProgress(p?.status)).length],
-        ['✅', 'مكتملة', projects.filter((p) => isCompleted(p?.status)).length],
-        ['⏳', 'معلقة', projects.filter((p) => p?.status === 'pending').length],
-        ['⚠️', 'متأخرة', projects.filter(isOverdue).length]
-    ];
-
-    const filtered = useMemo(() => {
-        const query = filters.search.trim().toLowerCase();
-        const { status, assignment, deadline } = filters;
-
-        return projects.filter((p) => {
-            const text = [
-                p?.projectName, p?.name, p?.brief, p?.briefName, p?.description,
-                p?.managerNotes, getDesignerName(p), getPresenterName(p),
-                getCoordinatorName(p, coordinators)
-            ].filter(Boolean).join(' ').toLowerCase();
-            const d = hasDesigner(p);
-            const pr = hasPresenter(p);
-
-            return (
-                text.includes(query) &&
-                (status === 'all' ||
-                    (status === 'completed' && isCompleted(p?.status)) ||
-                    (status === 'in-progress' && isInProgress(p?.status)) ||
-                    status === p?.status) &&
-                (assignment === 'all' ||
-                    (assignment === 'assigned' && (d || pr)) ||
-                    (assignment === 'fully-assigned' && d && pr) ||
-                    (assignment === 'unassigned' && !d && !pr)) &&
-                (deadline === 'all' ||
-                    (deadline === 'overdue' && isOverdue(p)) ||
-                    (deadline === 'with-deadline' && p?.deadline && !isOverdue(p)) ||
-                    (deadline === 'no-deadline' && !p?.deadline))
-            );
-        }).sort((a, b) => {
-            if (sortBy === 'oldest') return time(a?.createdAt) - time(b?.createdAt);
-            if (sortBy === 'deadline') {
-                return time(a?.deadline, '9999-12-31') - time(b?.deadline, '9999-12-31');
-            }
-            if (sortBy === 'name') return getName(a).localeCompare(getName(b), 'ar');
-            return time(b?.createdAt) - time(a?.createdAt);
-        });
-    }, [projects, coordinators, filters, sortBy]);
-
-    const setFilter = (key, value) => setFilters((f) => ({ ...f, [key]: value }));
-    const clearFilters = () => setFilters(EMPTY_FILTERS);
-    const hasFilters = Object.keys(EMPTY_FILTERS).some((k) => filters[k] !== EMPTY_FILTERS[k]);
-
-    const openModal = () => {
-        setError('');
-        setSuccess('');
-        setForm(EMPTY_FORM);
-        setBriefFile(null);
-        setShowModal(true);
-    };
-    const closeModal = () => {
-        if (!creating) setShowModal(false);
-    };
-    const handleChange = ({ target }) =>
-        setForm((f) => ({ ...f, [target.name]: target.value }));
-
-    const handleFile = (event) => {
-        const file = event.target.files?.[0] || null;
-        if (file && file.size > MAX_BRIEF_SIZE) {
-            setError('حجم الملف كبير جدًا، الحد الأقصى 4MB.');
-            event.target.value = '';
-            setBriefFile(null);
+        if (loading || location.hash !== '#projects') {
             return;
         }
-        setError('');
-        setBriefFile(file);
+
+        const timer = setTimeout(scrollToProjects, 100);
+
+        return () => clearTimeout(timer);
+    }, [loading, location.hash, scrollToProjects]);
+
+
+    /* =====================================================
+       Success Toast Timer
+       - تظهر في نص الصفحة ثانيتين
+       - بعدها تختفي تدريجيًا على مدار ثانيتين
+       - العدّاد بيبدأ بعد ما التحميل يخلص
+    ===================================================== */
+
+    useEffect(() => {
+        if (!success || loading) {
+            return undefined;
+        }
+
+        setSuccessFading(false);
+
+        const fadeTimer = setTimeout(() => {
+            setSuccessFading(true);
+        }, SUCCESS_VISIBLE_MS);
+
+        const hideTimer = setTimeout(() => {
+            setSuccess('');
+            setSuccessFading(false);
+        }, SUCCESS_VISIBLE_MS + SUCCESS_FADE_MS);
+
+        return () => {
+            clearTimeout(fadeTimer);
+            clearTimeout(hideTimer);
+        };
+    }, [success, loading]);
+
+
+    /* =====================================================
+       Statistics
+    ===================================================== */
+
+    const statistics = useMemo(() => {
+        const total = projects.length;
+
+        const completed = projects.filter(
+            (project) => isCompleted(project?.status)
+        ).length;
+
+        const inProgress = projects.filter(
+            (project) => isInProgress(project?.status)
+        ).length;
+
+        const pending = projects.filter(
+            (project) => project?.status === 'pending'
+        ).length;
+
+        const overdue = projects.filter(isOverdue).length;
+
+        return {
+            total,
+            completed,
+            inProgress,
+            pending,
+            overdue
+        };
+    }, [projects]);
+
+
+    /* =====================================================
+       Filter + Sort Projects
+    ===================================================== */
+
+    const hasActiveFilters =
+        Boolean(search) ||
+        statusFilter !== 'all' ||
+        assignmentFilter !== 'all' ||
+        deadlineFilter !== 'all';
+
+    const clearFilters = () => {
+        setSearch('');
+        setStatusFilter('all');
+        setAssignmentFilter('all');
+        setDeadlineFilter('all');
     };
 
-    const handleSubmit = async (event) => {
+    const filteredProjects = useMemo(() => {
+        let result = [...projects];
+
+        const query = search.trim().toLowerCase();
+
+        if (query) {
+            result = result.filter((project) => {
+                const searchable = [
+                    project?.projectName,
+                    project?.name,
+                    project?.brief,
+                    project?.briefName,
+                    project?.description,
+                    project?.managerNotes,
+                    getCoordinatorName(project, coordinators),
+                    project?.coordinatorNotes,
+                    project?.assignedDesignerName,
+                    project?.assignedPresenterName,
+                    project?.assignedDesigner?.name,
+                    project?.assignedPresenter?.name
+                ]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
+
+                return searchable.includes(query);
+            });
+        }
+
+        if (statusFilter !== 'all') {
+            result = result.filter((project) => {
+                const status = project?.status;
+
+                return (
+                    (statusFilter === 'completed' && isCompleted(status)) ||
+                    (statusFilter === 'in-progress' && isInProgress(status)) ||
+                    (statusFilter === 'pending' && status === 'pending')
+                );
+            });
+        }
+
+        if (assignmentFilter !== 'all') {
+            result = result.filter((project) => {
+                const designer = hasDesigner(project);
+                const presenter = hasPresenter(project);
+
+                if (assignmentFilter === 'assigned') {
+                    return designer || presenter;
+                }
+
+                if (assignmentFilter === 'fully-assigned') {
+                    return designer && presenter;
+                }
+
+                if (assignmentFilter === 'unassigned') {
+                    return !designer && !presenter;
+                }
+
+                return true;
+            });
+        }
+
+        if (deadlineFilter !== 'all') {
+            result = result.filter((project) => {
+                const overdue = isOverdue(project);
+                const hasDeadline = Boolean(project?.deadline);
+
+                if (deadlineFilter === 'overdue') return overdue;
+
+                if (deadlineFilter === 'with-deadline') {
+                    return hasDeadline && !overdue;
+                }
+
+                if (deadlineFilter === 'no-deadline') {
+                    return !hasDeadline;
+                }
+
+                return true;
+            });
+        }
+
+        result.sort((a, b) => {
+            if (sortBy === 'oldest') {
+                return (
+                    new Date(a?.createdAt || 0).getTime() -
+                    new Date(b?.createdAt || 0).getTime()
+                );
+            }
+
+            if (sortBy === 'deadline') {
+                return (
+                    new Date(a?.deadline || '9999-12-31').getTime() -
+                    new Date(b?.deadline || '9999-12-31').getTime()
+                );
+            }
+
+            if (sortBy === 'name') {
+                return String(getProjectName(a)).localeCompare(
+                    String(getProjectName(b)),
+                    'ar'
+                );
+            }
+
+            return (
+                new Date(b?.createdAt || 0).getTime() -
+                new Date(a?.createdAt || 0).getTime()
+            );
+        });
+
+        return result;
+    }, [
+        projects,
+        coordinators,
+        search,
+        statusFilter,
+        assignmentFilter,
+        deadlineFilter,
+        sortBy
+    ]);
+
+
+    /* =====================================================
+       Form
+    ===================================================== */
+
+    const updateForm = (field, value) => {
+        setForm((previous) => ({
+            ...previous,
+            [field]: value
+        }));
+    };
+
+    const resetForm = () => {
+        setForm({ ...EMPTY_FORM });
+    };
+
+    const openCreateModal = () => {
+        setError('');
+        setSuccess('');
+        resetForm();
+        setShowCreateModal(true);
+    };
+
+    const closeCreateModal = () => {
+        if (creating) return;
+
+        setShowCreateModal(false);
+        resetForm();
+    };
+
+    // اختيار ملف البريف: أي نوع ملف مسموح، مع حد أقصى للحجم فقط
+    const handleBriefChange = (event) => {
+        const file = event.target.files?.[0] || null;
+
+        if (file && file.size > MAX_BRIEF_SIZE) {
+            setError(
+                `حجم الملف كبير جدًا، الحد الأقصى ${MAX_BRIEF_SIZE_LABEL}.`
+            );
+
+            event.target.value = '';
+            updateForm('briefFile', null);
+
+            return;
+        }
+
+        setError('');
+        updateForm('briefFile', file);
+    };
+
+
+    /* =====================================================
+       Create Project
+    ===================================================== */
+
+    const handleCreateProject = async (event) => {
         event.preventDefault();
-        if (!form.projectName.trim()) return setError('اسم المشروع مطلوب.');
-        if (!form.assignedCoordinator) return setError('اختار الـ Coordinator المسؤول عن المشروع.');
+
+        if (!form.projectName.trim()) {
+            setError('اسم المشروع مطلوب.');
+            return;
+        }
+
+        if (!form.coordinatorId) {
+            setError('اختار الـ Coordinator المسؤول عن المشروع.');
+            return;
+        }
 
         try {
             setCreating(true);
             setError('');
+            setSuccess('');
+
+            // الملف بيترفع الأول وبعدين المشروع بيتعمل
             await createProjectWithBrief({
-                ...form,
                 projectName: form.projectName.trim(),
+                briefFile: form.briefFile,
                 description: form.description.trim(),
-                managerNotes: form.managerNotes.trim(),
                 startDate: form.startDate || null,
                 deadline: form.deadline || null,
-                briefFile
+                managerNotes: form.managerNotes.trim(),
+                assignedCoordinator: form.coordinatorId
             });
-            setShowModal(false);
-            setSuccess('تم إنشاء المشروع بنجاح وتم إرسال إشعار للـ Coordinator.');
-            await loadData(true);
+
+            resetForm();
+
+            setShowCreateModal(false);
+
+            setSuccess(
+                'تم إنشاء المشروع بنجاح وتم إرسال إشعار للـ Coordinator.'
+            );
+
+            await loadData(false);
         } catch (err) {
-            console.error(err);
-            setError(err?.message || 'تعذر إنشاء المشروع.');
+            console.error('Create project error:', err);
+
+            setError(
+                err?.message ||
+                'تعذر إنشاء المشروع.'
+            );
         } finally {
             setCreating(false);
         }
     };
 
-    const openProject = (id) => id && navigate(`/account-manager/projects/${id}`);
+
+    /* =====================================================
+       Delete Project
+    ===================================================== */
+
+    const openDeleteModal = (project) => {
+        setProjectToDelete(project);
+        setShowDeleteModal(true);
+        setError('');
+    };
+
+    const closeDeleteModal = () => {
+        if (deleting) return;
+
+        setShowDeleteModal(false);
+        setProjectToDelete(null);
+    };
+
+    const handleDeleteProject = async () => {
+        if (!projectToDelete) return;
+
+        const projectId = getId(projectToDelete);
+
+        if (!projectId) {
+            setError('معرف المشروع غير موجود.');
+            return;
+        }
+
+        try {
+            setDeleting(true);
+            setError('');
+            setSuccess('');
+
+            await deleteMyProject(projectId);
+
+            setProjects((previous) =>
+                previous.filter(
+                    (project) => getId(project) !== projectId
+                )
+            );
+
+            setShowDeleteModal(false);
+            setProjectToDelete(null);
+
+            setSuccess('تم حذف المشروع بنجاح.');
+
+            // تحديث أرقام الإحصائيات القادمة من الـ backend
+            loadData(false);
+        } catch (err) {
+            console.error('Delete project error:', err);
+
+            setError(err?.message || 'تعذر حذف المشروع.');
+        } finally {
+            setDeleting(false);
+        }
+    };
+
+
+    /* =====================================================
+       Navigation
+    ===================================================== */
+
+    const openProject = (projectId) => {
+        if (!projectId) {
+            return;
+        }
+
+        navigate(`/account-manager/projects/${projectId}`);
+    };
 
     const handleLogout = async () => {
         try {
             await logoutUser();
+        } catch (err) {
+            console.error('Logout error:', err);
         } finally {
             navigate('/login', { replace: true });
         }
     };
 
-    if (!user || loading) return <Loading fullScreen message="Account Manager..." />;
 
-    const selects = [
-        ['status', [['all', 'كل الحالات'], ['in-progress', 'جاري التجهيز'], ['pending', 'معلقة'], ['completed', 'مكتملة']]],
-        ['assignment', [['all', 'كل التعيينات'], ['assigned', 'به Assignment'], ['fully-assigned', 'Designer + Presentation'], ['unassigned', 'بدون Assignment']]],
-        ['deadline', [['all', 'كل المواعيد'], ['with-deadline', 'بها Deadline'], ['overdue', 'متأخرة'], ['no-deadline', 'بدون Deadline']]]
-    ];
+    /* =====================================================
+       Loading
+    ===================================================== */
+
+    if (loading) {
+        return (
+            <Loading
+                fullScreen
+                message="Account Manager..."
+            />
+        );
+    }
+
+
+    /* =====================================================
+       Render
+    ===================================================== */
 
     return (
-        <div className="am-page">
-            <Navbar user={user} onLogout={handleLogout} title="OSTUDIO" />
+        <div className="account-manager-dashboard-page">
+
+            <Navbar
+                user={user}
+                onLogout={handleLogout}
+                title="OSTUDIO"
+            />
 
             <main className="dashboard-container">
-                <div className="header-actions">
-                    <button className="btn" disabled={refreshing} onClick={() => loadData(true)}>
-                        {refreshing ? 'جاري التحديث...' : 'تحديث'}
-                    </button>
-                    <button className="btn dark" onClick={openModal}>+ مشروع جديد</button>
-                </div>
+
+                {/* Header */}
+
+                <section className="page-header">
+
+                    <div className="header-actions">
+
+                        <button
+                            type="button"
+                            className="refresh-button"
+                            disabled={refreshing}
+                            onClick={() => loadData(false)}
+                        >
+                            {refreshing ? 'جاري التحديث...' : 'تحديث'}
+                        </button>
+
+                        <button
+                            type="button"
+                            className="create-button"
+                            onClick={openCreateModal}
+                        >
+                            + مشروع جديد
+                        </button>
+
+                    </div>
+
+                </section>
+
+
+                {/* Alerts */}
 
                 {error && (
-                    <div className="alert">
+                    <div className="alert error-alert">
                         <span>⚠️</span>
                         <div>{error}</div>
-                        <button className="plain" onClick={() => setError('')}>×</button>
+                        <button type="button" onClick={() => setError('')}>
+                            ×
+                        </button>
                     </div>
                 )}
 
+
+                {/* Statistics */}
+
                 <section className="stats-grid">
-                    {stats.map(([icon, label, value]) => (
-                        <div className="stat-card" key={label}>
-                            <div className="icon">{icon}</div>
-                            <div><span>{label}</span><strong>{value}</strong></div>
+
+                    <div className="stat-card">
+                        <div className="stat-icon">📁</div>
+                        <div>
+                            <span>إجمالي المشاريع</span>
+                            <strong>
+                                {statistics.total}
+                            </strong>
                         </div>
-                    ))}
+                    </div>
+
+                    <div className="stat-card">
+                        <div className="stat-icon">🔄</div>
+                        <div>
+                            <span>جاري التجهيز</span>
+                            <strong>
+                                {statistics.inProgress}
+                            </strong>
+                        </div>
+                    </div>
+
+                    <div className="stat-card">
+                        <div className="stat-icon">✅</div>
+                        <div>
+                            <span>مكتملة</span>
+                            <strong>
+                                {statistics.completed}
+                            </strong>
+                        </div>
+                    </div>
+
+                    <div className="stat-card">
+                        <div className="stat-icon">⏳</div>
+                        <div>
+                            <span>معلقة</span>
+                            <strong>
+                                {statistics.pending}
+                            </strong>
+                        </div>
+                    </div>
+
+
+                    <div className="stat-card">
+                        <div className="stat-icon">⚠️</div>
+                        <div>
+                            <span>متأخرة</span>
+                            <strong>
+                                {statistics.overdue}
+                            </strong>
+                        </div>
+                    </div>
+
                 </section>
+
+
+                {/* Quick Actions */}
 
                 <section className="quick-actions">
-                    <button onClick={() => { clearFilters(); scrollToProjects(); }}>
-                        <span className="icon">📁</span><strong>كل المشاريع</strong><b>↓</b>
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            clearFilters();
+                            scrollToProjects();
+                        }}
+                    >
+                        <span>📁</span>
+                        <div>
+                            <strong>كل المشاريع</strong>
+                            <small></small>
+                        </div>
+                        <b>↓</b>
                     </button>
-                    <button onClick={() => { setFilters({ ...EMPTY_FILTERS, assignment: 'assigned' }); scrollToProjects(); }}>
-                        <span className="icon">🎨</span><strong>التعيينات</strong><b>↓</b>
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            clearFilters();
+                            setAssignmentFilter('assigned');
+                            scrollToProjects();
+                        }}
+                    >
+                        <span>🎨</span>
+                        <div>
+                            <strong>التعيينات</strong>
+                            <small></small>
+                        </div>
+                        <b>↓</b>
                     </button>
+
                 </section>
 
-                <section id="projects" ref={projectsRef} className="projects-section">
-                    <h2>كل المشاريع</h2>
 
-                    <div className="search-box">
-                        <span>🔎</span>
-                        <input
-                            placeholder="ابحث باسم المشروع أو الـ Brief أو المصمم..."
-                            value={filters.search}
-                            onChange={(e) => setFilter('search', e.target.value)}
-                        />
-                        {filters.search && (
-                            <button className="plain" onClick={() => setFilter('search', '')}>×</button>
-                        )}
+                {/* Projects Section */}
+
+                <section
+                    id="projects"
+                    ref={projectsSectionRef}
+                    className="projects-section"
+                >
+
+                    <div className="section-header">
+
+                        <div>
+                            <h2>كل المشاريع</h2>
+                            <p></p>
+                        </div>
+
                     </div>
 
-                    <div className="filter-row">
-                        {selects.map(([key, options]) => (
-                            <select key={key} value={filters[key]} onChange={(e) => setFilter(key, e.target.value)}>
-                                {options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+
+                    {/* Filters */}
+
+                    <div className="filters-card">
+
+                        <div className="search-box">
+
+                            <span>🔎</span>
+
+                            <input
+                                type="text"
+                                placeholder="ابحث باسم المشروع أو الـ Brief أو المصمم..."
+                                value={search}
+                                onChange={(event) =>
+                                    setSearch(event.target.value)
+                                }
+                            />
+
+                            {search && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearch('')}
+                                >
+                                    ×
+                                </button>
+                            )}
+
+                        </div>
+
+                        <div className="filter-row">
+
+                            <select
+                                value={statusFilter}
+                                onChange={(event) =>
+                                    setStatusFilter(event.target.value)
+                                }
+                            >
+                                <option value="all">كل الحالات</option>
+                                <option value="in-progress">جاري التجهيز</option>
+                                <option value="pending">معلقة</option>
+                                <option value="completed">مكتملة</option>
                             </select>
-                        ))}
-                        <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
-                            <option value="newest">الأحدث أولاً</option>
-                            <option value="oldest">الأقدم أولاً</option>
-                            <option value="deadline">أقرب Deadline</option>
-                            <option value="name">الاسم</option>
-                        </select>
+
+                            <select
+                                value={assignmentFilter}
+                                onChange={(event) =>
+                                    setAssignmentFilter(event.target.value)
+                                }
+                            >
+                                <option value="all">كل التعيينات</option>
+                                <option value="assigned">به Assignment</option>
+                                <option value="fully-assigned">
+                                    Designer + Presentation
+                                </option>
+                                <option value="unassigned">بدون Assignment</option>
+                            </select>
+
+                            <select
+                                value={deadlineFilter}
+                                onChange={(event) =>
+                                    setDeadlineFilter(event.target.value)
+                                }
+                            >
+                                <option value="all">كل المواعيد</option>
+                                <option value="with-deadline">بها Deadline</option>
+                                <option value="overdue">متأخرة</option>
+                                <option value="no-deadline">بدون Deadline</option>
+                            </select>
+
+                            <select
+                                value={sortBy}
+                                onChange={(event) =>
+                                    setSortBy(event.target.value)
+                                }
+                            >
+                                <option value="newest">الأحدث أولاً</option>
+                                <option value="oldest">الأقدم أولاً</option>
+                                <option value="deadline">أقرب Deadline</option>
+                                <option value="name">الاسم</option>
+                            </select>
+
+                        </div>
+
                     </div>
+
+
+                    {/* Results Header */}
 
                     <div className="results-header">
-                        <span><strong>{filtered.length}</strong> مشروع ظاهر</span>
-                        {hasFilters && <button className="plain" onClick={clearFilters}>مسح الفلاتر</button>}
+
+                        <div>
+                            <strong>{filteredProjects.length}</strong>
+                            <span>مشروع ظاهر</span>
+                        </div>
+
+                        {hasActiveFilters && (
+                            <button type="button" onClick={clearFilters}>
+                                مسح الفلاتر
+                            </button>
+                        )}
+
                     </div>
 
-                    {filtered.length === 0 ? (
+
+                    {/* Project Cards */}
+
+                    {filteredProjects.length === 0 ? (
                         <div className="empty-state">
-                            <div className="icon">📁</div>
+
+                            <div className="empty-icon">📁</div>
+
                             <h3>لا توجد مشاريع</h3>
-                            <p>{projects.length ? 'لا توجد مشاريع تطابق البحث أو الفلتر الحالي.' : 'لم يتم إنشاء أي مشروع حتى الآن.'}</p>
-                            <button className="btn dark" onClick={projects.length ? clearFilters : openModal}>
-                                {projects.length ? 'عرض كل المشاريع' : '+ إنشاء أول مشروع'}
-                            </button>
+
+                            <p>
+                                {projects.length === 0
+                                    ? 'لم يتم إنشاء أي مشروع حتى الآن.'
+                                    : 'لا توجد مشاريع تطابق البحث أو الفلتر الحالي.'}
+                            </p>
+
+                            {projects.length === 0 ? (
+                                <button
+                                    type="button"
+                                    onClick={openCreateModal}
+                                >
+                                    + إنشاء أول مشروع
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={clearFilters}
+                                >
+                                    عرض كل المشاريع
+                                </button>
+                            )}
+
                         </div>
                     ) : (
                         <div className="projects-grid">
-                            {filtered.map((p) => {
-                                const [label, statusClass] = getStatus(p?.status);
-                                const progress = getProgress(p);
-                                const briefUrl = [p?.briefFileUrl || p?.brief].find(isUrl);
-                                const description = p?.description || p?.managerNotes ||
-                                    (p?.brief && !isUrl(p.brief) ? p.brief : '');
+
+                            {filteredProjects.map((project) => {
+                                const projectId = getId(project);
+                                const progress = getCheckpointProgress(project);
+                                const briefUrl = getBriefUrl(project);
+                                const description = getProjectDescription(project);
+                                const overdue = isOverdue(project);
 
                                 return (
-                                    <article key={getId(p)} className="project-card" onClick={() => openProject(getId(p))}>
-                                        <div className={`status-badge ${statusClass}`}>{label}</div>
-                                        <div className="title-row">
-                                            <div className="icon">📁</div>
-                                            <h3>{getName(p)}</h3>
+                                    <article
+                                        key={projectId}
+                                        className="project-card"
+                                        onClick={() => openProject(projectId)}
+                                    >
+
+                                        {/* Status: مستطيل بعرض الكارت */}
+
+                                        <div
+                                            className={`status-badge ${getStatusClass(
+                                                project?.status
+                                            )}`}
+                                        >
+                                            {getStatusLabel(project?.status)}
                                         </div>
-                                        {description && <p className="description">{description}</p>}
+
+                                        <div className="title-row">
+
+                                            <div className="project-icon">📁</div>
+
+                                            <h3>{getProjectName(project)}</h3>
+
+                                            <button
+                                                type="button"
+                                                className="card-delete-button"
+                                                aria-label="حذف المشروع"
+                                                title="حذف المشروع"
+                                                onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    openDeleteModal(project);
+                                                }}
+                                            >
+                                                🗑
+                                            </button>
+
+                                        </div>
+
+                                        {description && (
+                                            <p className="project-description">
+                                                {description}
+                                            </p>
+                                        )}
+
                                         <div className="project-info">
-                                            <div><span>البداية</span><strong>{formatDate(p?.startDate)}</strong></div>
+
+                                            <div>
+                                                <span>البداية</span>
+                                                <strong>
+                                                    {formatDate(project?.startDate)}
+                                                </strong>
+                                            </div>
+
                                             <div>
                                                 <span>Deadline</span>
-                                                <strong className={isOverdue(p) ? 'overdue' : ''}>{formatDate(p?.deadline)}</strong>
+                                                <strong
+                                                    className={
+                                                        overdue
+                                                            ? 'overdue-text'
+                                                            : ''
+                                                    }
+                                                >
+                                                    {formatDate(project?.deadline)}
+                                                </strong>
                                             </div>
+
                                         </div>
-                                        <div className="progress-label"><span>Checkpoints</span><strong>{progress}%</strong></div>
-                                        <div className="progress-track">
-                                            <div className="progress-fill" style={{ width: `${progress}%` }} />
+
+                                        <div className="progress-section">
+
+                                            <div className="progress-label">
+                                                <span>Checkpoints</span>
+                                                <strong>{progress}%</strong>
+                                            </div>
+
+                                            <div className="progress-track">
+                                                <div
+                                                    className="progress-fill"
+                                                    style={{ width: `${progress}%` }}
+                                                />
+                                            </div>
+
                                         </div>
+
                                         {briefUrl && (
-                                            <a className="brief-link" href={briefUrl} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
-                                                📎 {p?.briefName || 'فتح البريف'}
+                                            <a
+                                                className="brief-link"
+                                                href={briefUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                onClick={(event) =>
+                                                    event.stopPropagation()
+                                                }
+                                            >
+                                                📎 {project?.briefName || 'فتح البريف'}
                                             </a>
                                         )}
-                                        <div className="card-footer"><span>فتح التفاصيل</span><b>←</b></div>
+
+                                        <div className="card-footer">
+                                            <span>فتح التفاصيل</span>
+                                            <b>←</b>
+                                        </div>
+
                                     </article>
                                 );
                             })}
+
                         </div>
                     )}
+
                 </section>
+
             </main>
 
+
+            {/* Success Toast: في نص الصفحة وبيختفي تدريجيًا */}
+
             {success && (
-                <div className={`success-toast ${fading ? 'fading' : ''}`} role="status">
+                <div
+                    className={`success-toast ${
+                        successFading ? 'fading' : ''
+                    }`}
+                    role="status"
+                >
                     <span>✓</span>
                     <div>{success}</div>
-                    <button className="plain" onClick={() => setSuccess('')}>×</button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setSuccess('');
+                            setSuccessFading(false);
+                        }}
+                    >
+                        ×
+                    </button>
                 </div>
             )}
 
-            {showModal && (
-                <div className="modal-overlay" onMouseDown={closeModal}>
-                    <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
-                        <button className="close" disabled={creating} onClick={closeModal}>×</button>
-                        <form onSubmit={handleSubmit}>
-                            <fieldset disabled={creating}>
-                                <label>اسم المشروع
-                                    <input name="projectName" value={form.projectName} onChange={handleChange} placeholder="اكتب اسم المشروع" required />
+
+            {/* Create Project Modal */}
+
+            {showCreateModal && (
+                <div
+                    className="modal-overlay"
+                    onMouseDown={closeCreateModal}
+                >
+
+                    <div
+                        className="modal"
+                        onMouseDown={(event) => event.stopPropagation()}
+                    >
+
+                        <div className="modal-header">
+
+                            <button
+                                type="button"
+                                disabled={creating}
+                                onClick={closeCreateModal}
+                            >
+                                ×
+                            </button>
+
+                        </div>
+
+                        <form onSubmit={handleCreateProject}>
+
+                            <div className="form-group">
+                                <label>
+                                    <strong>اسم المشروع</strong>
                                 </label>
-                                <label>Brief
-                                    <input type="file" onChange={handleFile} />
-                                    <small>أي نوع ملف - الحد الأقصى 4MB</small>
+
+                                <input
+                                    type="text"
+                                    value={form.projectName}
+                                    onChange={(event) =>
+                                        updateForm(
+                                            'projectName',
+                                            event.target.value
+                                        )
+                                    }
+                                    placeholder="اكتب اسم المشروع"
+                                    disabled={creating}
+                                    required
+                                />
+                            </div>
+
+                            <div className="form-group">
+                                <label>
+                                    <strong>Brief</strong>
                                 </label>
-                                <label>وصف المشروع
-                                    <textarea name="description" rows={4} value={form.description} onChange={handleChange} placeholder="اكتب وصف المشروع..." />
+
+                                {/* مفيش accept، يعني أي نوع ملف مقبول */}
+                                <input
+                                    type="file"
+                                    onChange={handleBriefChange}
+                                    disabled={creating}
+                                />
+
+                                <small className="field-hint">
+                                    أي نوع ملف (صورة، PDF، Word، Excel، ZIP...) - الحد الأقصى {MAX_BRIEF_SIZE_LABEL}
+                                </small>
+
+                                {form.briefFile && (
+                                    <small>
+                                        الملف المختار: {form.briefFile.name}
+                                    </small>
+                                )}
+
+                                {form.briefName && !form.briefFile && (
+                                    <small>
+                                        الملف الحالي: {form.briefName}
+                                    </small>
+                                )}
+                            </div>
+
+                            <div className="form-group">
+                                <label>
+                                    <strong>وصف المشروع</strong>
                                 </label>
-                                <div className="form-grid">
-                                    <label>تاريخ البداية
-                                        <input type="date" name="startDate" value={form.startDate} onChange={handleChange} />
+
+                                <textarea
+                                    rows={4}
+                                    value={form.description}
+                                    onChange={(event) =>
+                                        updateForm('description', event.target.value)
+                                    }
+                                    placeholder="اكتب وصف المشروع..."
+                                    disabled={creating}
+                                />
+                            </div>
+
+                            <div className="date-row">
+
+                                <div className="form-group">
+                                    <label>
+                                        <strong>تاريخ البداية</strong>
                                     </label>
-                                    <label>موعد التسليم
-                                        <input type="date" name="deadline" value={form.deadline} onChange={handleChange} />
-                                    </label>
+
+                                    <input
+                                        type="date"
+                                        value={form.startDate}
+                                        onChange={(event) =>
+                                            updateForm('startDate', event.target.value)
+                                        }
+                                        disabled={creating}
+                                    />
                                 </div>
-                                <label>ملاحظات
-                                    <textarea name="managerNotes" rows={4} value={form.managerNotes} onChange={handleChange} placeholder="أي ملاحظات خاصة بالمشروع" />
+
+                                <div className="form-group">
+                                    <label>
+                                        <strong>موعد التسليم</strong>
+                                    </label>
+
+                                    <input
+                                        type="date"
+                                        value={form.deadline}
+                                        onChange={(event) =>
+                                            updateForm('deadline', event.target.value)
+                                        }
+                                        disabled={creating}
+                                    />
+                                </div>
+
+                            </div>
+
+                            <div className="form-group">
+                                <label>
+                                    <strong>ملاحظات</strong>
                                 </label>
-                                <label>Coordinator
-                                    <select name="assignedCoordinator" value={form.assignedCoordinator} onChange={handleChange} required>
-                                        <option value="">
-                                            {coordinators.length ? 'اختر الـ Coordinator' : 'لا يوجد Coordinators متاحين'}
+
+                                <textarea
+                                    rows={4}
+                                    value={form.managerNotes}
+                                    onChange={(event) =>
+                                        updateForm(
+                                            'managerNotes',
+                                            event.target.value
+                                        )
+                                    }
+                                    placeholder="أي ملاحظات خاصة بالمشروع"
+                                    disabled={creating}
+                                />
+                            </div>
+
+                            <div className="form-group">
+                                <label>
+                                    <strong>Coordinator</strong>
+                                </label>
+
+                                <select
+                                    value={form.coordinatorId}
+                                    onChange={(event) =>
+                                        updateForm(
+                                            'coordinatorId',
+                                            event.target.value
+                                        )
+                                    }
+                                    required
+                                    disabled={
+                                        creating ||
+                                        coordinators.length === 0
+                                    }
+                                >
+                                    <option value="">
+                                        {coordinators.length === 0
+                                            ? 'لا يوجد Coordinators متاحين'
+                                            : 'اختر الـ Coordinator'}
+                                    </option>
+
+                                    {coordinators.map((coordinator) => (
+                                        <option
+                                            key={getId(coordinator)}
+                                            value={getId(coordinator)}
+                                        >
+                                            {coordinator.name ||
+                                                coordinator.email ||
+                                                getId(coordinator)}
+                                            {coordinator.email
+                                                ? ` — ${coordinator.email}`
+                                                : ''}
                                         </option>
-                                        {coordinators.map((c) => (
-                                            <option key={getId(c)} value={getId(c)}>
-                                                {c.name || c.email || getId(c)}{c.email ? ` — ${c.email}` : ''}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
-                                <div className="modal-actions">
-                                    <button type="submit" className="btn dark">{creating ? 'جاري الإنشاء...' : 'إنشاء المشروع'}</button>
-                                    <button type="button" className="btn" onClick={closeModal}>إلغاء</button>
-                                </div>
-                            </fieldset>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="modal-actions">
+
+                                <button
+                                    type="submit"
+                                    className="save-button"
+                                    disabled={creating}
+                                >
+                                    {creating
+                                        ? 'جاري الإنشاء...'
+                                        : 'إنشاء المشروع'}
+                                </button>
+
+                                <button
+                                    type="button"
+                                    className="cancel-button"
+                                    disabled={creating}
+                                    onClick={closeCreateModal}
+                                >
+                                    إلغاء
+                                </button>
+
+                            </div>
+
                         </form>
+
                     </div>
+
                 </div>
             )}
+
+
+            {/* Delete Modal */}
+
+            {showDeleteModal && projectToDelete && (
+                <div
+                    className="modal-overlay"
+                    onMouseDown={closeDeleteModal}
+                >
+
+                    <div
+                        className="modal delete-modal"
+                        onMouseDown={(event) => event.stopPropagation()}
+                    >
+
+                        <div className="delete-icon">🗑</div>
+
+                        <h2>حذف المشروع؟</h2>
+
+                        <p>
+                            سيتم حذف مشروع
+                            <strong>
+                                {' '}
+                                {getProjectName(projectToDelete)}
+                                {' '}
+                            </strong>
+                            نهائيًا.
+                            <br />
+                            هذا الإجراء لا يمكن التراجع عنه.
+                        </p>
+
+                        <div className="modal-actions center">
+
+                            <button
+                                type="button"
+                                className="cancel-button"
+                                disabled={deleting}
+                                onClick={closeDeleteModal}
+                            >
+                                إلغاء
+                            </button>
+
+                            <button
+                                type="button"
+                                className="danger-button"
+                                disabled={deleting}
+                                onClick={handleDeleteProject}
+                            >
+                                {deleting
+                                    ? 'جاري الحذف...'
+                                    : 'نعم، حذف المشروع'}
+                            </button>
+
+                        </div>
+
+                    </div>
+
+                </div>
+            )}
+
 
             <style>{`
-                * { box-sizing: border-box; }
-                .am-page { min-height: 100vh; background: #f5f7fb; color: #172033; direction: rtl; }
-                .am-page button, .am-page input, .am-page select, .am-page textarea { font-family: inherit; }
-                .dashboard-container { width: min(1440px, calc(100% - 48px)); margin: 0 auto; padding: 110px 0 60px; }
-                .header-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 9px; direction: ltr; margin-bottom: 25px; }
-                .header-actions { justify-content: flex-end; }
-                .btn { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 15px; background: #fff; color: #334155; font-size: 11px; font-weight: 900; cursor: pointer; }
-                .btn.dark { background: #111827; border-color: #111827; color: #fff; }
-                .am-page button:disabled { opacity: .55; cursor: not-allowed; }
-                .plain { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 14px; }
-                .alert { display: flex; align-items: center; gap: 10px; padding: 13px 15px; border-radius: 12px; margin-bottom: 16px; font-size: 12px; background: #fff1f2; border: 1px solid #fecdd3; color: #9f1239; }
-                .alert > div, .success-toast > div { flex: 1; }
-                .success-toast { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 10000; width: min(560px, calc(100% - 40px)); display: flex; align-items: center; gap: 10px; padding: 13px 15px; border-radius: 12px; background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; font-size: 12px; box-shadow: 0 18px 50px rgba(15,23,42,.18); transition: opacity 2s ease; }
-                .success-toast.fading { opacity: 0; pointer-events: none; }
-                .stats-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 13px; margin-bottom: 20px; }
-                .stat-card { display: flex; align-items: center; gap: 12px; min-width: 0; background: #fff; border: 1px solid #e8edf4; border-radius: 15px; padding: 16px; box-shadow: 0 6px 22px rgba(15,23,42,.035); }
-                .icon { width: 42px; height: 42px; flex-shrink: 0; border-radius: 12px; background: #f1f5f9; display: flex; align-items: center; justify-content: center; font-size: 18px; }
-                .stat-card span { display: block; color: #64748b; font-size: 9px; margin-bottom: 5px; white-space: nowrap; }
-                .stat-card strong { font-size: 21px; font-weight: 900; color: #111827; }
-                .quick-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin-bottom: 25px; }
-                .quick-actions button { display: flex; align-items: center; gap: 12px; border: 1px solid #e8edf4; background: #fff; border-radius: 15px; padding: 15px; cursor: pointer; text-align: right; }
-                .quick-actions button:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(15,23,42,.07); }
-                .quick-actions strong { flex: 1; font-size: 12px; color: #1e293b; }
-                .quick-actions b { color: #94a3b8; font-size: 17px; }
-                .projects-section { scroll-margin-top: 90px; background: #fff; border: 1px solid #e8edf4; border-radius: 18px; padding: 20px; }
-                .projects-section h2 { margin: 0 0 15px; font-size: 18px; font-weight: 900; color: #111827; }
-                .search-box { display: flex; align-items: center; gap: 8px; height: 41px; border: 1px solid #e2e8f0; border-radius: 9px; padding: 0 11px; margin-bottom: 10px; }
-                .search-box input { flex: 1; min-width: 0; border: 0; outline: 0; font-size: 11px; }
-                .filter-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 15px; }
-                .filter-row select { width: 100%; height: 41px; border: 1px solid #e2e8f0; border-radius: 9px; background: #fff; color: #475569; padding: 0 10px; font-size: 10px; }
-                .results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; color: #64748b; font-size: 11px; }
-                .results-header strong { color: #334155; font-size: 16px; }
-                .projects-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
-                .project-card { border: 1px solid #e8edf4; border-radius: 15px; padding: 16px; cursor: pointer; transition: .2s ease; }
-                .project-card:hover { transform: translateY(-3px); border-color: #cbd5e1; box-shadow: 0 14px 30px rgba(15,23,42,.07); }
-                .status-badge { margin-bottom: 14px; padding: 9px 12px; border-radius: 9px; font-size: 12px; font-weight: 900; text-align: center; }
-                .status-completed { background: #dcfce7; color: #166534; }
-                .status-progress { background: #dbeafe; color: #1d4ed8; }
-                .status-pending { background: #fef3c7; color: #92400e; }
-                .status-default { background: #f1f5f9; color: #475569; }
-                .title-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-                .title-row h3 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 900; color: #111827; }
-                .description { height: 36px; margin: 0 0 13px; color: #64748b; font-size: 10px; line-height: 1.8; overflow: hidden; }
-                .project-info { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; border-top: 1px solid #eef2f7; padding-top: 12px; }
-                .project-info span { display: block; color: #94a3b8; font-size: 8px; margin-bottom: 4px; }
-                .project-info strong { font-size: 9px; color: #475569; }
-                .project-info strong.overdue { color: #be123c; }
-                .progress-label { display: flex; justify-content: space-between; margin: 13px 0 5px; font-size: 8px; color: #94a3b8; }
-                .progress-track { height: 5px; overflow: hidden; border-radius: 999px; background: #e2e8f0; }
-                .progress-fill { height: 100%; background: #334155; }
-                .brief-link { display: block; margin-top: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #1d4ed8; font-size: 10px; font-weight: 800; text-decoration: none; }
-                .card-footer { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #eef2f7; padding-top: 12px; margin-top: 13px; color: #475569; font-size: 13px; font-weight: 900; }
-                .card-footer b { font-size: 22px; line-height: 1; }
-                .empty-state { text-align: center; border: 1px dashed #dbe3ed; border-radius: 15px; padding: 55px 20px; }
-                .empty-state .icon { margin: 0 auto 13px; }
-                .empty-state p { color: #94a3b8; font-size: 11px; }
-                .modal-overlay { position: fixed; inset: 0; z-index: 9999; background: rgba(15,23,42,.48); display: flex; align-items: center; justify-content: center; padding: 20px; }
-                .modal { width: min(650px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; background: #fff; border-radius: 18px; padding: 22px; box-shadow: 0 25px 70px rgba(15,23,42,.25); }
-                .close { width: 32px; height: 32px; border: 0; border-radius: 8px; background: #f1f5f9; color: #64748b; font-size: 20px; cursor: pointer; margin-bottom: 20px; }
-                .modal fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-                .modal label { display: flex; flex-direction: column; gap: 7px; margin-bottom: 14px; min-width: 0; color: #475569; font-size: 10px; font-weight: 900; }
-                .modal input, .modal select, .modal textarea { width: 100%; border: 1px solid #dfe6ef; border-radius: 9px; padding: 11px 12px; background: #fff; color: #334155; font-size: 11px; }
-                .modal textarea { resize: vertical; line-height: 1.7; }
-                .modal small { color: #94a3b8; font-weight: 400; }
-                .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
-                .modal-actions { display: flex; justify-content: space-between; margin-top: 20px; }
-                @media (max-width: 1200px) { .projects-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+                .date-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 13px; }
+
+                * {
+                    box-sizing: border-box;
+                }
+
+                .account-manager-dashboard-page {
+                    min-height: 100vh;
+                    background: #f5f7fb;
+                    color: #172033;
+                    direction: rtl;
+                }
+
+                .dashboard-container {
+                    width: min(1440px, calc(100% - 48px));
+                    margin: 0 auto;
+                    padding: 110px 0 60px;
+                }
+
+                /* Header */
+
+                .page-header {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: stretch;
+                    gap: 18px;
+                    margin-bottom: 25px;
+                }
+
+                .header-actions {
+                    display: flex;
+                    align-items: center;
+                    justify-content: flex-start;
+                    align-self: flex-start;
+                    gap: 9px;
+                    direction: ltr;
+                }
+
+                .refresh-button,
+                .create-button {
+                    border-radius: 10px;
+                    padding: 10px 15px;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 11px;
+                    font-weight: 900;
+                }
+
+                .refresh-button {
+                    border: 1px solid #e2e8f0;
+                    background: #ffffff;
+                    color: #334155;
+                }
+
+                .create-button {
+                    border: 1px solid #111827;
+                    background: #111827;
+                    color: #ffffff;
+                }
+
+                .refresh-button:hover {
+                    background: #f8fafc;
+                }
+
+                .create-button:hover {
+                    background: #1f2937;
+                }
+
+                .refresh-button:disabled {
+                    opacity: 0.55;
+                    cursor: not-allowed;
+                }
+
+                /* Alerts */
+
+                .alert {
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    padding: 13px 15px;
+                    border-radius: 12px;
+                    margin-bottom: 16px;
+                    font-size: 12px;
+                }
+
+                .alert > div {
+                    flex: 1;
+                }
+
+                .alert button {
+                    border: 0;
+                    background: transparent;
+                    cursor: pointer;
+                    font-size: 19px;
+                }
+
+                .error-alert {
+                    background: #fff1f2;
+                    border: 1px solid #fecdd3;
+                    color: #9f1239;
+                }
+
+                /* Success Toast (center of the page, fades out) */
+
+                .success-toast {
+                    position: fixed;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    z-index: 10000;
+                    width: min(560px, calc(100% - 40px));
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    padding: 13px 15px;
+                    border-radius: 12px;
+                    background: #f0fdf4;
+                    border: 1px solid #bbf7d0;
+                    color: #166534;
+                    font-size: 12px;
+                    box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18);
+                    opacity: 1;
+                    transition: opacity ${SUCCESS_FADE_MS}ms ease;
+                }
+
+                .success-toast > div {
+                    flex: 1;
+                }
+
+                .success-toast button {
+                    border: 0;
+                    background: transparent;
+                    color: inherit;
+                    cursor: pointer;
+                    font-size: 19px;
+                }
+
+                .success-toast.fading {
+                    opacity: 0;
+                    pointer-events: none;
+                }
+
+                /* Stats (5 cards on the same row, full width) */
+
+                .stats-grid {
+                    display: grid;
+                    grid-template-columns: repeat(5, minmax(0, 1fr));
+                    gap: 13px;
+                    width: 100%;
+                    margin-bottom: 20px;
+                }
+
+                .stat-card {
+                    display: flex;
+                    align-items: center;
+                    gap: 12px;
+                    min-width: 0;
+                    background: #ffffff;
+                    border: 1px solid #e8edf4;
+                    border-radius: 15px;
+                    padding: 16px;
+                    box-shadow: 0 6px 22px rgba(15, 23, 42, 0.035);
+                }
+
+                .stat-icon {
+                    width: 42px;
+                    height: 42px;
+                    flex-shrink: 0;
+                    border-radius: 12px;
+                    background: #f1f5f9;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 18px;
+                }
+
+                .stat-card span {
+                    display: block;
+                    color: #64748b;
+                    font-size: 9px;
+                    margin-bottom: 5px;
+                    white-space: nowrap;
+                }
+
+                .stat-card strong {
+                    display: block;
+                    color: #111827;
+                    font-size: 21px;
+                    font-weight: 900;
+                }
+
+                /* Quick Actions */
+
+                .quick-actions {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 13px;
+                    margin-bottom: 25px;
+                }
+
+                .quick-actions button {
+                    display: flex;
+                    align-items: center;
+                    gap: 12px;
+                    width: 100%;
+                    border: 1px solid #e8edf4;
+                    background: #ffffff;
+                    border-radius: 15px;
+                    padding: 15px;
+                    cursor: pointer;
+                    text-align: right;
+                    font-family: inherit;
+                    transition: transform 0.2s ease, box-shadow 0.2s ease;
+                }
+
+                .quick-actions button:hover {
+                    transform: translateY(-2px);
+                    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.07);
+                }
+
+                .quick-actions button > span {
+                    width: 43px;
+                    height: 43px;
+                    flex-shrink: 0;
+                    border-radius: 12px;
+                    background: #f1f5f9;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 19px;
+                }
+
+                .quick-actions button div {
+                    flex: 1;
+                }
+
+                .quick-actions strong {
+                    display: block;
+                    color: #1e293b;
+                    font-size: 12px;
+                    margin-bottom: 4px;
+                }
+
+                .quick-actions small {
+                    color: #94a3b8;
+                    font-size: 9px;
+                }
+
+                .quick-actions b {
+                    color: #94a3b8;
+                    font-size: 17px;
+                }
+
+                /* Projects Section */
+
+                .projects-section {
+                    /* مسافة عشان الـ Navbar الثابت ميغطيش العنوان عند النزول */
+                    scroll-margin-top: 90px;
+                    background: #ffffff;
+                    border: 1px solid #e8edf4;
+                    border-radius: 18px;
+                    padding: 20px;
+                }
+
+                .section-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    gap: 15px;
+                    margin-bottom: 15px;
+                }
+
+                .section-header h2 {
+                    margin: 0;
+                    color: #111827;
+                    font-size: 18px;
+                    font-weight: 900;
+                }
+
+                .section-header p {
+                    margin: 5px 0 0;
+                    color: #94a3b8;
+                    font-size: 10px;
+                }
+
+                /* Filters */
+
+                .filters-card {
+                    margin-bottom: 15px;
+                }
+
+                .search-box {
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    height: 41px;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 9px;
+                    padding: 0 11px;
+                    margin-bottom: 10px;
+                }
+
+                .search-box input {
+                    flex: 1;
+                    min-width: 0;
+                    border: 0;
+                    outline: 0;
+                    background: transparent;
+                    color: #334155;
+                    font-family: inherit;
+                    font-size: 11px;
+                }
+
+                .search-box button {
+                    border: 0;
+                    background: transparent;
+                    color: #94a3b8;
+                    cursor: pointer;
+                    font-size: 17px;
+                }
+
+                .filter-row {
+                    display: grid;
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                    gap: 8px;
+                }
+
+                .filter-row select {
+                    width: 100%;
+                    height: 41px;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 9px;
+                    background: #ffffff;
+                    color: #475569;
+                    padding: 0 10px;
+                    outline: 0;
+                    font-family: inherit;
+                    font-size: 10px;
+                }
+
+                /* Results */
+
+                .results-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    margin-bottom: 12px;
+                }
+
+                .results-header > div {
+                    display: flex;
+                    align-items: baseline;
+                    gap: 5px;
+                }
+
+                .results-header strong {
+                    color: #334155;
+                    font-size: 16px;
+                }
+
+                .results-header span {
+                    color: #64748b;
+                    font-size: 11px;
+                }
+
+                .results-header button {
+                    border: 0;
+                    background: transparent;
+                    color: #64748b;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 11px;
+                    font-weight: 800;
+                }
+
+                /* Projects */
+
+                .projects-grid {
+                    display: grid;
+                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                    gap: 13px;
+                }
+
+                .project-card {
+                    border: 1px solid #e8edf4;
+                    border-radius: 15px;
+                    padding: 16px;
+                    cursor: pointer;
+                    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+                }
+
+                .project-card:hover {
+                    transform: translateY(-3px);
+                    border-color: #cbd5e1;
+                    box-shadow: 0 14px 30px rgba(15, 23, 42, 0.07);
+                }
+
+                .title-row {
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    margin-bottom: 10px;
+                }
+
+                .project-icon {
+                    width: 40px;
+                    height: 40px;
+                    flex-shrink: 0;
+                    border-radius: 11px;
+                    background: #f8fafc;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 19px;
+                }
+
+                /* Status: full-width rectangle */
+
+                .status-badge {
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    width: 100%;
+                    margin-bottom: 14px;
+                    padding: 9px 12px;
+                    border-radius: 9px;
+                    font-size: 12px;
+                    font-weight: 900;
+                    text-align: center;
+                }
+
+                .status-completed {
+                    background: #dcfce7;
+                    color: #166534;
+                }
+
+                .status-progress {
+                    background: #dbeafe;
+                    color: #1d4ed8;
+                }
+
+                .status-pending {
+                    background: #fef3c7;
+                    color: #92400e;
+                }
+
+                .status-default {
+                    background: #f1f5f9;
+                    color: #475569;
+                }
+
+                .project-card h3 {
+                    flex: 1;
+                    min-width: 0;
+                    margin: 0;
+                    color: #111827;
+                    font-size: 15px;
+                    font-weight: 900;
+                }
+
+                .card-delete-button {
+                    width: 26px;
+                    height: 26px;
+                    flex-shrink: 0;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    border: 1px solid #fecdd3;
+                    border-radius: 7px;
+                    background: #fff1f2;
+                    color: #be123c;
+                    cursor: pointer;
+                    font-size: 12px;
+                    transition: background 0.2s ease;
+                }
+
+                .card-delete-button:hover {
+                    background: #ffe4e6;
+                }
+
+                .project-description {
+                    height: 38px;
+                    margin: 0 0 13px;
+                    color: #64748b;
+                    font-size: 10px;
+                    line-height: 1.8;
+                    display: -webkit-box;
+                    -webkit-box-orient: vertical;
+                    -webkit-line-clamp: 2;
+                    overflow: hidden;
+                }
+
+                .project-info {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 8px;
+                    border-top: 1px solid #eef2f7;
+                    padding-top: 12px;
+                }
+
+                .project-info span {
+                    display: block;
+                    color: #94a3b8;
+                    font-size: 8px;
+                    margin-bottom: 4px;
+                }
+
+                .project-info strong {
+                    display: block;
+                    color: #475569;
+                    font-size: 9px;
+                }
+
+                .overdue-text {
+                    color: #be123c !important;
+                }
+
+                .progress-section {
+                    margin-top: 13px;
+                }
+
+                .progress-label {
+                    display: flex;
+                    justify-content: space-between;
+                    margin-bottom: 5px;
+                }
+
+                .progress-label span {
+                    color: #94a3b8;
+                    font-size: 8px;
+                }
+
+                .progress-label strong {
+                    color: #475569;
+                    font-size: 8px;
+                }
+
+                .progress-track {
+                    height: 5px;
+                    overflow: hidden;
+                    border-radius: 999px;
+                    background: #e2e8f0;
+                }
+
+                .progress-fill {
+                    height: 100%;
+                    border-radius: inherit;
+                    background: #334155;
+                    transition: width 0.25s ease;
+                }
+
+                .brief-link {
+                    display: inline-block;
+                    max-width: 100%;
+                    margin-top: 12px;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                    color: #1d4ed8;
+                    font-size: 10px;
+                    font-weight: 800;
+                    text-decoration: none;
+                }
+
+                .brief-link:hover {
+                    text-decoration: underline;
+                }
+
+                .card-footer {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    border-top: 1px solid #eef2f7;
+                    padding-top: 12px;
+                    margin-top: 13px;
+                    color: #475569;
+                    font-size: 13px;
+                    font-weight: 900;
+                }
+
+                .card-footer b {
+                    font-size: 22px;
+                    font-weight: 900;
+                    line-height: 1;
+                }
+
+                /* Empty */
+
+                .empty-state {
+                    text-align: center;
+                    border: 1px dashed #dbe3ed;
+                    border-radius: 15px;
+                    padding: 55px 20px;
+                }
+
+                .empty-icon {
+                    width: 60px;
+                    height: 60px;
+                    margin: 0 auto 13px;
+                    border-radius: 18px;
+                    background: #f1f5f9;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 27px;
+                }
+
+                .empty-state h3 {
+                    margin: 0;
+                    color: #111827;
+                    font-size: 18px;
+                    font-weight: 900;
+                }
+
+                .empty-state p {
+                    margin: 7px 0 15px;
+                    color: #94a3b8;
+                    font-size: 11px;
+                }
+
+                .empty-state button {
+                    border: 0;
+                    border-radius: 8px;
+                    background: #111827;
+                    color: #ffffff;
+                    padding: 9px 14px;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 10px;
+                    font-weight: 800;
+                }
+
+                /* Modal */
+
+                .modal-overlay {
+                    position: fixed;
+                    inset: 0;
+                    z-index: 9999;
+                    background: rgba(15, 23, 42, 0.48);
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    padding: 20px;
+                }
+
+                .modal {
+                    width: min(650px, 100%);
+                    max-height: calc(100vh - 40px);
+                    overflow-y: auto;
+                    background: #ffffff;
+                    border-radius: 18px;
+                    padding: 22px;
+                    box-shadow: 0 25px 70px rgba(15, 23, 42, 0.25);
+                }
+
+                .delete-modal {
+                    width: min(440px, 100%);
+                    text-align: center;
+                }
+
+                .modal-header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: flex-start;
+                    gap: 15px;
+                    margin-bottom: 20px;
+                }
+
+                .modal-header > button {
+                    width: 32px;
+                    height: 32px;
+                    border: 0;
+                    border-radius: 8px;
+                    background: #f1f5f9;
+                    color: #64748b;
+                    cursor: pointer;
+                    font-size: 20px;
+                }
+
+                .form-group {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 7px;
+                    margin-bottom: 14px;
+                }
+
+                .form-group label {
+                    color: #475569;
+                    font-size: 10px;
+                    font-weight: 900;
+                }
+
+                .form-group label strong {
+                    font-weight: 900;
+                }
+
+                .form-group small {
+                    color: #64748b;
+                    font-size: 10px;
+                    word-break: break-all;
+                }
+
+                .form-group .field-hint {
+                    color: #94a3b8;
+                }
+
+                .form-group input,
+                .form-group textarea,
+                .form-group select {
+                    width: 100%;
+                    border: 1px solid #dfe6ef;
+                    border-radius: 9px;
+                    padding: 11px 12px;
+                    outline: 0;
+                    background: #ffffff;
+                    color: #334155;
+                    font-family: inherit;
+                    font-size: 11px;
+                }
+
+                .form-group input:focus,
+                .form-group textarea:focus,
+                .form-group select:focus {
+                    border-color: #94a3b8;
+                    box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.15);
+                }
+
+                .form-group input:disabled,
+                .form-group textarea:disabled,
+                .form-group select:disabled {
+                    background: #f8fafc;
+                    cursor: not-allowed;
+                }
+
+                .form-group textarea {
+                    resize: vertical;
+                    line-height: 1.7;
+                }
+
+                .modal-actions {
+                    display: flex;
+                    flex-direction: row;
+                    direction: rtl;
+                    justify-content: space-between;
+                    align-items: center;
+                    gap: 8px;
+                    margin-top: 20px;
+                }
+
+                .modal-actions.center {
+                    justify-content: center;
+                }
+
+                .cancel-button,
+                .save-button,
+                .danger-button {
+                    border: 0;
+                    border-radius: 9px;
+                    padding: 10px 17px;
+                    cursor: pointer;
+                    font-family: inherit;
+                    font-size: 10px;
+                    font-weight: 900;
+                }
+
+                .cancel-button {
+                    background: #f1f5f9;
+                    color: #475569;
+                }
+
+                .save-button {
+                    background: #111827;
+                    color: #ffffff;
+                }
+
+                .danger-button {
+                    background: #be123c;
+                    color: #ffffff;
+                }
+
+                .cancel-button:disabled,
+                .save-button:disabled,
+                .danger-button:disabled {
+                    opacity: 0.55;
+                    cursor: not-allowed;
+                }
+
+                .delete-icon {
+                    width: 58px;
+                    height: 58px;
+                    margin: 0 auto 13px;
+                    border-radius: 17px;
+                    background: #fff1f2;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 25px;
+                }
+
+                .delete-modal h2 {
+                    margin: 0;
+                    color: #111827;
+                    font-size: 19px;
+                }
+
+                .delete-modal p {
+                    margin: 9px 0 0;
+                    color: #64748b;
+                    font-size: 12px;
+                    line-height: 1.8;
+                }
+
+                /* Responsive */
+
+                @media (max-width: 1200px) {
+                    .stats-grid {
+                        gap: 10px;
+                    }
+
+                    .stat-card {
+                        gap: 10px;
+                        padding: 14px 12px;
+                    }
+
+                    .projects-grid {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
+                }
+
                 @media (max-width: 850px) {
-                    .dashboard-container { width: calc(100% - 24px); padding-top: 95px; }
-                    .quick-actions { grid-template-columns: 1fr; }
-                    .filter-row { grid-template-columns: 1fr 1fr; }
-                    .stats-grid { gap: 8px; }
-                    .stat-card { gap: 8px; padding: 12px 9px; }
+                    .dashboard-container {
+                        width: calc(100% - 24px);
+                        padding-top: 95px;
+                    }
+
+                    .page-header {
+                        flex-direction: column;
+                    }
+
+                    .header-actions {
+                        width: 100%;
+                        justify-content: flex-start;
+                        flex-wrap: wrap;
+                    }
+
+                    .stats-grid {
+                        gap: 8px;
+                    }
+
+                    .stat-card {
+                        gap: 8px;
+                        padding: 12px 9px;
+                    }
+
+                    .stat-icon {
+                        width: 34px;
+                        height: 34px;
+                        font-size: 15px;
+                    }
+
+                    .stat-card strong {
+                        font-size: 18px;
+                    }
+
+                    .quick-actions {
+                        grid-template-columns: 1fr;
+                    }
+
+                    .filter-row {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
                 }
+
                 @media (max-width: 600px) {
-                    .stats-grid { grid-template-columns: 1fr 1fr; }
-                    .stat-card:last-child { grid-column: 1 / -1; }
-                    .projects-grid, .filter-row, .form-grid { grid-template-columns: 1fr; }
+                    .stats-grid {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
+
+                    .stat-card:last-child:nth-child(odd) {
+                        grid-column: 1 / -1;
+                    }
+
+                    .projects-grid,
+                    .filter-row {
+                        grid-template-columns: 1fr;
+                    }
+
+                    .modal {
+                        padding: 17px;
+                    }
                 }
-                @media (max-width: 400px) { .stats-grid { grid-template-columns: 1fr; } }
+
+                @media (max-width: 400px) {
+                    .stats-grid {
+                        grid-template-columns: 1fr;
+                    }
+                }
+
             `}</style>
+
         </div>
     );
 }

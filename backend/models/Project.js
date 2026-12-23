@@ -530,6 +530,15 @@ projectSchema.set('toObject', {
 // ======================================================
 // Authorization and validation of assigned users must be handled by backend routes.
 projectSchema.pre('save', function (next) {
+    // لو اترفع ملف Brief جديد، حدّث briefFileUrl عشان الملف القديم ميفضلش ظاهر
+    if (
+        this.isModified('brief') &&
+        String(this.brief).startsWith('https://res.cloudinary.com/')
+    ) {
+        this.briefFileUrl = this.brief;
+        this.briefFileName = this.briefName;
+    }
+
     if (!this.assignedDesigner) {
         this.assignedDesignerId = '';
     }

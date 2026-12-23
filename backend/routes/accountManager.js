@@ -667,6 +667,11 @@ router.put(
                 });
             }
 
+            if (req.body?.coordinatorNotes !== undefined) {
+                updateData.coordinatorNotes =
+                    String(req.body.coordinatorNotes);
+            }
+
             Object.assign(project, updateData);
 
             await project.save();
@@ -833,6 +838,159 @@ router.get(
         }
     }
 );
+
+
+// ======================================================
+// STATUS + TEAM ASSIGNMENT (own projects only)
+// ======================================================
+
+async function findMyProject(req, res) {
+    const { projectId } = req.params;
+
+    if (!isValidObjectId(projectId)) {
+        res.status(400).json({ success: false, message: 'Invalid project ID.' });
+        return null;
+    }
+
+    const project = await Project.findOne({
+        _id: projectId,
+        createdBy: req.user.mongoId,
+    });
+
+    if (!project) {
+        res.status(404).json({
+            success: false,
+            message: 'Project not found or you do not have access to it.',
+        });
+    }
+
+    return project;
+}
+
+
+async function sendProject(res, projectId) {
+    const project = await populateProject(Project.findById(projectId));
+
+    return res.status(200).json({ success: true, project, data: project });
+}
+
+
+// إعادة فتح المشروع فقط. الإنهاء بيتم من /api/workflow عشان يتأكد من الـ Checkpoints
+router.put('/projects/:projectId/status', async (req, res) => {
+    try {
+        if (req.body?.status !== 'in-progress') {
+            return res.status(400).json({ success: false, message: 'Invalid project status.' });
+        }
+
+        const project = await findMyProject(req, res);
+        if (!project) return;
+
+        project.status = 'in-progress';
+        await project.save();
+
+        return await sendProject(res, project._id);
+    } catch (error) {
+        console.error('Account Manager status error:', error);
+        return res.status(500).json({ success: false, message: 'Failed to update project status.' });
+    }
+});
+
+
+router.get('/designers', async (req, res) => {
+    try {
+        const designers = await User.find({
+            role: 'designer',
+            status: { $in: ACTIVE_STATUSES },
+        })
+            .select('_id name email role status')
+            .sort({ name: 1 })
+            .lean();
+
+        return res.status(200).json({ success: true, designers, data: designers });
+    } catch (error) {
+        console.error('Account Manager designers error:', error);
+        return res.status(500).json({ success: false, message: 'Failed to load designers.' });
+    }
+});
+
+
+// field: assignedDesigner أو assignedPresenter
+function assignRoute(field, type, title, label) {
+    return async (req, res) => {
+        try {
+            const { designerId } = req.body || {};
+
+            if (!isValidObjectId(designerId)) {
+                return res.status(400).json({ success: false, message: 'Invalid designer ID.' });
+            }
+
+            const project = await findMyProject(req, res);
+            if (!project) return;
+
+            const designer = await User.findOne({
+                _id: designerId,
+                role: 'designer',
+                status: { $in: ACTIVE_STATUSES },
+            }).select('_id name');
+
+            if (!designer) {
+                return res.status(404).json({ success: false, message: 'Active designer not found.' });
+            }
+
+            project[field] = designer._id;
+            project[`${field}Id`] = String(designer._id);
+            project[`${field}Name`] = designer.name;
+            await project.save();
+
+            await notifyUsers({
+                recipients: [designer._id],
+                sender: req.user.mongoId,
+                type,
+                title,
+                message: `تم تعيينك للعمل على ${label} "${project.projectName}".`,
+                project: project._id,
+            });
+
+            return await sendProject(res, project._id);
+        } catch (error) {
+            console.error('Account Manager assign error:', error);
+            return res.status(500).json({ success: false, message: 'Failed to assign designer.' });
+        }
+    };
+}
+
+
+function removeRoute(field) {
+    return async (req, res) => {
+        try {
+            const project = await findMyProject(req, res);
+            if (!project) return;
+
+            project[field] = null;
+            project[`${field}Id`] = '';
+            project[`${field}Name`] = '';
+            await project.save();
+
+            return await sendProject(res, project._id);
+        } catch (error) {
+            console.error('Account Manager remove error:', error);
+            return res.status(500).json({ success: false, message: 'Failed to remove designer.' });
+        }
+    };
+}
+
+
+router.put('/projects/:projectId/assign-designer',
+    assignRoute('assignedDesigner', 'project-assigned', 'تم تعيين مشروع جديد لك', 'مشروع'));
+
+router.put('/projects/:projectId/remove-designer',
+    removeRoute('assignedDesigner'));
+
+router.put('/projects/:projectId/assign-presenter',
+    assignRoute('assignedPresenter', 'presentation-assigned', 'تم تعيين Presentation جديدة لك', 'Presentation الخاصة بمشروع'));
+
+router.put('/projects/:projectId/remove-presenter',
+    removeRoute('assignedPresenter'));
 
 
 // ======================================================

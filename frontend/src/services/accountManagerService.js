@@ -438,6 +438,46 @@ async function getMyProjectStatus(projectId) {
 }
 
 /* =========================================================
+   Status + Team Assignment
+========================================================= */
+
+async function projectAction(projectId, action, body) {
+    if (!projectId) {
+        throw new Error('معرف المشروع غير موجود.');
+    }
+
+    const response = await accountManagerRequest(
+        `${ACCOUNT_MANAGER_BASE}/projects/${encodeURIComponent(projectId)}/${action}`,
+        { method: 'PUT', body: JSON.stringify(body || {}) }
+    );
+
+    return normalizeProjectResponse(response);
+}
+
+const updateProjectStatus = (projectId, status) =>
+    projectAction(projectId, 'status', { status });
+
+const assignDesigner = (projectId, designerId) =>
+    projectAction(projectId, 'assign-designer', { designerId });
+
+const removeDesigner = (projectId) =>
+    projectAction(projectId, 'remove-designer');
+
+const assignPresenter = (projectId, designerId) =>
+    projectAction(projectId, 'assign-presenter', { designerId });
+
+const removePresenter = (projectId) =>
+    projectAction(projectId, 'remove-presenter');
+
+async function getDesigners() {
+    const response = await accountManagerRequest(
+        `${ACCOUNT_MANAGER_BASE}/designers`
+    );
+
+    return Array.isArray(response?.designers) ? response.designers : [];
+}
+
+/* =========================================================
    Dashboard
 ========================================================= */
 
@@ -481,6 +521,12 @@ const accountManagerService = {
     createProjectWithBrief,
     updateMyProject,
     deleteMyProject,
+    updateProjectStatus,
+    getDesigners,
+    assignDesigner,
+    removeDesigner,
+    assignPresenter,
+    removePresenter,
     getMyProjectStatus,
     getAccountManagerDashboardData
 };
@@ -497,6 +543,12 @@ export {
     createProjectWithBrief,
     updateMyProject,
     deleteMyProject,
+    updateProjectStatus,
+    getDesigners,
+    assignDesigner,
+    removeDesigner,
+    assignPresenter,
+    removePresenter,
     getMyProjectStatus,
     getAccountManagerDashboardData
 };

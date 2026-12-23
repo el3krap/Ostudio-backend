@@ -649,6 +649,56 @@ router.put(
 
 
 // ======================================================
+// DELETE PROJECT
+// DELETE /api/coordinator/projects/:projectId
+// router.param بيتأكد إن المشروع متسند للمنسق ده
+// ======================================================
+
+router.delete('/projects/:projectId', async (req, res) => {
+    try {
+        const project = req.coordinatorProject;
+
+        await Project.findByIdAndDelete(project._id);
+
+        // امسح الإشعارات المرتبطة بالمشروع المحذوف
+        await Notification.deleteMany({ project: project._id }).catch((error) =>
+            console.error('Cleanup notifications error:', error.message)
+        );
+
+        // فشل الإشعار ميوقعش عملية الحذف
+        try {
+            const managerIds = await getManagerIds();
+
+            await notifyUsers({
+                recipients: [
+                    ...managerIds,
+                    project.createdBy,
+                    project.assignedDesigner,
+                    project.assignedPresenter,
+                ],
+                sender: req.user.mongoId,
+                type: 'project-deleted',
+                title: 'تم حذف مشروع',
+                message: `قام ${req.user.name || 'المنسق'} بحذف مشروع "${project.projectName}".`,
+                project: null,
+            });
+        } catch (error) {
+            console.error('Delete notification error:', error.message);
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Project deleted successfully.',
+            projectId: project._id,
+        });
+    } catch (error) {
+        console.error('Coordinator delete project error:', error);
+        return res.status(500).json({ success: false, message: 'Failed to delete project.' });
+    }
+});
+
+
+// ======================================================
 // UPDATE PROJECT STATUS
 // ======================================================
 

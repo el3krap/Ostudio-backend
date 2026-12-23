@@ -41,7 +41,6 @@ import CoordinatorProjectDetails from './pages/Coordinator/CoordinatorProjectDet
 // Designer
 // =========================
 import DesignerDashboard from './pages/Designer/DesignerDashboard';
-import DesignerProjects from './pages/Designer/DesignerProjects';
 import DesignerProjectDetails from './pages/Designer/DesignerProjectDetails';
 
 // ======================================================
@@ -160,7 +159,7 @@ function App() {
 
                 <Route
                     path="/designer/projects"
-                    element={<DesignerProjects />}
+                    element={<Navigate to="/designer/dashboard#projects" replace />}
                 />
 
                 <Route

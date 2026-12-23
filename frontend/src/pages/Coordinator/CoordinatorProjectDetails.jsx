@@ -22,17 +22,20 @@ import {
 import {
     getProject,
     updateProject,
+    deleteProject,
     updateProjectStatus,
     getDesigners,
-    getPresentationDesigners,
     assignDesigner,
     removeDesigner,
-    assignPresentationDesigner,
-    removePresentationDesigner
+    assignPresentationDesigner as assignPresenter,
+    removePresentationDesigner as removePresenter,
+    uploadProjectBrief
 } from '../../services/coordinatorService';
 
 import {
     createCheckpoint,
+    updateCheckpoint,
+    deleteCheckpoint,
     reviewCheckpoint,
     startRender,
     finishProject
@@ -45,6 +48,9 @@ import {
 // رسالة النجاح: تظهر في منتصف الشاشة ثانية واحدة ثم تختفي تدريجيًا خلال ثانية
 const SUCCESS_VISIBLE_MS = 1000;
 const SUCCESS_FADE_MS = 1000;
+
+// أقصى حجم لملف الـ Brief (نفس حد الـ backend)
+const MAX_BRIEF_SIZE_BYTES = 4 * 1024 * 1024;
 
 /* =========================================================
    Helpers
@@ -60,44 +66,6 @@ function getUserName(user) {
     if (!user) return 'Not Found';
 
     return user.name || user.displayName || user.email || 'مستخدم';
-}
-
-function getDesignerId(project) {
-    return (
-        project?.assignedDesigner?._id ||
-        project?.assignedDesigner?.id ||
-        project?.assignedDesignerId ||
-        ''
-    );
-}
-
-function getPresenterId(project) {
-    return (
-        project?.assignedPresenter?._id ||
-        project?.assignedPresenter?.id ||
-        project?.assignedPresenterId ||
-        ''
-    );
-}
-
-function getDesignerName(project) {
-    return (
-        project?.assignedDesigner?.name ||
-        project?.assignedDesigner?.displayName ||
-        project?.assignedDesignerName ||
-        project?.assignedDesigner?.email ||
-        'Not Found'
-    );
-}
-
-function getPresenterName(project) {
-    return (
-        project?.assignedPresenter?.name ||
-        project?.assignedPresenter?.displayName ||
-        project?.assignedPresenterName ||
-        project?.assignedPresenter?.email ||
-        'Not Found'
-    );
 }
 
 function formatDate(date) {
@@ -188,6 +156,44 @@ function getBriefInfo(project) {
     return { url, text, name };
 }
 
+function getDesignerId(project) {
+    return (
+        project?.assignedDesigner?._id ||
+        project?.assignedDesigner?.id ||
+        project?.assignedDesignerId ||
+        ''
+    );
+}
+
+function getPresenterId(project) {
+    return (
+        project?.assignedPresenter?._id ||
+        project?.assignedPresenter?.id ||
+        project?.assignedPresenterId ||
+        ''
+    );
+}
+
+function getDesignerName(project) {
+    return (
+        project?.assignedDesigner?.name ||
+        project?.assignedDesigner?.displayName ||
+        project?.assignedDesignerName ||
+        project?.assignedDesigner?.email ||
+        'Not Found'
+    );
+}
+
+function getPresenterName(project) {
+    return (
+        project?.assignedPresenter?.name ||
+        project?.assignedPresenter?.displayName ||
+        project?.assignedPresenterName ||
+        project?.assignedPresenter?.email ||
+        'Not Found'
+    );
+}
+
 function getCheckpointId(checkpoint) {
     return (
         checkpoint?._id ||
@@ -244,21 +250,21 @@ export default function CoordinatorProjectDetails() {
 
     const [user, setUser] = useState(null);
     const [project, setProject] = useState(null);
-
     const [designers, setDesigners] = useState([]);
-    const [presentationDesigners, setPresentationDesigners] = useState([]);
 
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
-    const [statusLoading, setStatusLoading] = useState(false);
     const [assigning, setAssigning] = useState(false);
+    const [deleting, setDeleting] = useState(false);
 
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
     const [successFading, setSuccessFading] = useState(false);
 
-    /* Assignments */
+    const [isEditing, setIsEditing] = useState(false);
+    const [uploadingBrief, setUploadingBrief] = useState(false);
 
+    const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [showDesignerModal, setShowDesignerModal] = useState(false);
     const [showPresenterModal, setShowPresenterModal] = useState(false);
 
@@ -273,25 +279,31 @@ export default function CoordinatorProjectDetails() {
     const [revisionDrafts, setRevisionDrafts] = useState({});
     const [openEditId, setOpenEditId] = useState(null);
 
-    /* Project edit */
+    /* Checkpoint title edit / delete */
 
-    const [isEditing, setIsEditing] = useState(false);
+    const [editingCpId, setEditingCpId] = useState(null);
+    const [editingCpTitle, setEditingCpTitle] = useState('');
+    const [cpSaving, setCpSaving] = useState(false);
+    const [cpToDelete, setCpToDelete] = useState(null);
+    const [cpDeleting, setCpDeleting] = useState(false);
 
     const [form, setForm] = useState({
         projectName: '',
         brief: '',
+        briefName: '',
         description: '',
         startDate: '',
         deadline: '',
         managerNotes: '',
-        coordinatorNotes: ''
+        coordinatorNotes: '',
+        status: 'in-progress'
     });
 
     /* =====================================================
-       Load Current User
+       Authentication
     ===================================================== */
 
-    const loadCurrentUser = useCallback(async () => {
+    const verifyUser = useCallback(async () => {
         const currentUser = await getCurrentUser();
 
         if (!currentUser || currentUser.role !== 'coordinator') {
@@ -305,20 +317,20 @@ export default function CoordinatorProjectDetails() {
     }, [navigate]);
 
     /* =====================================================
-       Fill Form
+       Form Builder
     ===================================================== */
 
-    const fillForm = useCallback((data) => {
-        if (!data) return;
-
+    const buildFormFromProject = useCallback((data) => {
         setForm({
-            projectName: data.projectName || data.name || '',
-            brief: data.brief || data.briefName || '',
-            description: data.description || '',
-            startDate: data.startDate ? String(data.startDate).slice(0, 10) : '',
-            deadline: data.deadline ? String(data.deadline).slice(0, 10) : '',
-            managerNotes: data.managerNotes || '',
-            coordinatorNotes: data.coordinatorNotes || ''
+            projectName: data?.projectName || data?.name || '',
+            brief: data?.brief || '',
+            briefName: data?.briefName || '',
+            description: data?.description || '',
+            startDate: data?.startDate ? String(data.startDate).slice(0, 10) : '',
+            deadline: data?.deadline ? String(data.deadline).slice(0, 10) : '',
+            managerNotes: data?.managerNotes || '',
+            coordinatorNotes: data?.coordinatorNotes || '',
+            status: data?.status || 'in-progress'
         });
     }, []);
 
@@ -326,26 +338,52 @@ export default function CoordinatorProjectDetails() {
        Load Project
     ===================================================== */
 
-    const loadProject = useCallback(async () => {
-        if (!projectId) {
-            throw new Error('معرف المشروع غير موجود.');
-        }
+    const loadProject = useCallback(
+        async (showLoader = true) => {
+            try {
+                if (showLoader) {
+                    setLoading(true);
+                }
 
-        const result = await getProject(projectId);
+                setError('');
 
-        const data = result?.project || result?.data || result;
+                const currentUser = await verifyUser();
 
-        if (!data) {
-            throw new Error('لم يتم العثور على المشروع.');
-        }
+                if (!currentUser) return;
 
-        setProject(data);
-        fillForm(data);
-        setSelectedDesigner(String(getDesignerId(data) || ''));
-        setSelectedPresenter(String(getPresenterId(data) || ''));
+                if (!projectId) {
+                    throw new Error('معرف المشروع غير موجود.');
+                }
 
-        return data;
-    }, [projectId, fillForm]);
+                const result = await getProject(projectId);
+
+                const data = result?.project || result?.data || result;
+
+                if (!data) {
+                    throw new Error('لم يتم العثور على المشروع.');
+                }
+
+                setProject(data);
+                buildFormFromProject(data);
+                setSelectedDesigner(getDesignerId(data));
+                setSelectedPresenter(getPresenterId(data));
+            } catch (err) {
+                console.error('Load coordinator project error:', err);
+
+                if (err?.status === 401 || err?.status === 403) {
+                    navigate('/login', { replace: true });
+                    return;
+                }
+
+                setError(err?.message || 'تعذر تحميل المشروع.');
+            } finally {
+                if (showLoader) {
+                    setLoading(false);
+                }
+            }
+        },
+        [projectId, navigate, verifyUser, buildFormFromProject]
+    );
 
     /* =====================================================
        Load Designers
@@ -353,58 +391,18 @@ export default function CoordinatorProjectDetails() {
 
     const loadDesigners = useCallback(async () => {
         try {
-            const [mainList, presentationList] = await Promise.all([
-                getDesigners(),
-                getPresentationDesigners()
-            ]);
+            const result = await getDesigners();
 
-            setDesigners(Array.isArray(mainList) ? mainList : []);
-
-            setPresentationDesigners(
-                Array.isArray(presentationList) ? presentationList : []
-            );
+            setDesigners(Array.isArray(result) ? result : []);
         } catch (err) {
             console.error('Load designers error:', err);
         }
     }, []);
 
-    /* =====================================================
-       Initial Load
-    ===================================================== */
-
     useEffect(() => {
-        let mounted = true;
-
-        async function initialize() {
-            try {
-                setLoading(true);
-                setError('');
-
-                const currentUser = await loadCurrentUser();
-
-                if (!mounted || !currentUser) return;
-
-                await loadProject();
-
-                // فشل تحميل المصممين ما يوقفش الصفحة
-                loadDesigners();
-            } catch (err) {
-                if (mounted) {
-                    setError(err?.message || 'حدث خطأ أثناء تحميل المشروع.');
-                }
-            } finally {
-                if (mounted) {
-                    setLoading(false);
-                }
-            }
-        }
-
-        initialize();
-
-        return () => {
-            mounted = false;
-        };
-    }, [loadCurrentUser, loadProject, loadDesigners]);
+        loadProject();
+        loadDesigners();
+    }, [loadProject, loadDesigners]);
 
     /* =====================================================
        Success Toast Timer
@@ -435,7 +433,7 @@ export default function CoordinatorProjectDetails() {
     }, [success]);
 
     /* =====================================================
-       Form Change
+       Form
     ===================================================== */
 
     const handleChange = (event) => {
@@ -447,12 +445,64 @@ export default function CoordinatorProjectDetails() {
         }));
     };
 
+    const cancelEdit = () => {
+        if (project) {
+            buildFormFromProject(project);
+        }
+
+        setIsEditing(false);
+        setError('');
+    };
+
+    /* =====================================================
+       Brief File Upload
+    ===================================================== */
+
+    const handleBriefFile = async (event) => {
+        const input = event.target;
+        const file = input.files?.[0];
+
+        // عشان تقدر تختار نفس الملف تاني
+        input.value = '';
+
+        if (!file) return;
+
+        if (file.size > MAX_BRIEF_SIZE_BYTES) {
+            setError('حجم الملف أكبر من 4 MB.');
+            return;
+        }
+
+        try {
+            setUploadingBrief(true);
+            setError('');
+            setSuccess('');
+
+            const { url, fileName } = await uploadProjectBrief(file);
+
+            setForm((previous) => ({
+                ...previous,
+                brief: url,
+                briefName: fileName
+            }));
+
+            setSuccess('تم رفع الملف. اضغط "حفظ التعديلات" لتأكيد التغيير.');
+        } catch (err) {
+            console.error('Brief upload error:', err);
+
+            setError(err?.message || 'تعذر رفع ملف الـ Brief.');
+        } finally {
+            setUploadingBrief(false);
+        }
+    };
+
     /* =====================================================
        Save Project
     ===================================================== */
 
     const handleSave = async (event) => {
         event.preventDefault();
+
+        if (uploadingBrief) return;
 
         if (!form.projectName.trim()) {
             setError('اسم المشروع مطلوب.');
@@ -466,30 +516,32 @@ export default function CoordinatorProjectDetails() {
 
             const updated = await updateProject(projectId, {
                 projectName: form.projectName.trim(),
-                brief: form.brief,
+                brief: form.brief.trim(),
                 // لا نكتب رابط الملف فوق اسم الـ Brief
-                briefName: isUrl(form.brief)
+                briefName: isUrl(form.briefName)
                     ? (project?.briefName || '')
-                    : form.brief,
-                description: form.description,
+                    : form.briefName.trim(),
+                description: form.description.trim(),
                 startDate: form.startDate || null,
                 deadline: form.deadline || null,
-                managerNotes: form.managerNotes,
-                coordinatorNotes: form.coordinatorNotes
+                managerNotes: form.managerNotes.trim(),
+                coordinatorNotes: form.coordinatorNotes.trim()
             });
 
             const updatedProject = updated?.project || updated?.data || updated;
 
             if (updatedProject && typeof updatedProject === 'object') {
                 setProject(updatedProject);
-                fillForm(updatedProject);
-            } else {
-                await loadProject();
+                buildFormFromProject(updatedProject);
             }
 
             setIsEditing(false);
             setSuccess('تم تحديث بيانات المشروع بنجاح.');
+
+            await loadProject(false);
         } catch (err) {
+            console.error('Update project error:', err);
+
             setError(err?.message || 'تعذر تحديث بيانات المشروع.');
         } finally {
             setSaving(false);
@@ -497,12 +549,14 @@ export default function CoordinatorProjectDetails() {
     };
 
     /* =====================================================
-       Change Status
+       Status
     ===================================================== */
 
     const handleStatusChange = async (status) => {
+        if (!projectId || !status) return;
+
         try {
-            setStatusLoading(true);
+            setSaving(true);
             setError('');
             setSuccess('');
 
@@ -518,9 +572,7 @@ export default function CoordinatorProjectDetails() {
                 (updated.status || updated.projectName)
             ) {
                 setProject(updated);
-                fillForm(updated);
-            } else {
-                await loadProject();
+                buildFormFromProject(updated);
             }
 
             setSuccess(
@@ -528,120 +580,22 @@ export default function CoordinatorProjectDetails() {
                     ? 'تم تحديد المشروع كمكتمل.'
                     : 'تم إعادة المشروع إلى حالة جاري التجهيز.'
             );
+
+            await loadProject(false);
         } catch (err) {
+            console.error('Status update error:', err);
+
             setError(err?.message || 'تعذر تحديث حالة المشروع.');
         } finally {
-            setStatusLoading(false);
+            setSaving(false);
         }
     };
 
     /* =====================================================
-       Designer Assignment
+       Checkpoints (workflow routes)
     ===================================================== */
 
-    const handleAssignDesigner = async () => {
-        if (!selectedDesigner) {
-            setError('اختر Designer أولاً.');
-            return;
-        }
-
-        try {
-            setAssigning(true);
-            setError('');
-            setSuccess('');
-
-            await assignDesigner(projectId, selectedDesigner);
-
-            setShowDesignerModal(false);
-            setSuccess('تم تعيين الـ Designer للمشروع وإرسال الإشعار.');
-
-            await loadProject();
-        } catch (err) {
-            console.error('Assign designer error:', err);
-
-            setError(err?.message || 'تعذر تعيين الـ Designer.');
-        } finally {
-            setAssigning(false);
-        }
-    };
-
-    const handleRemoveDesigner = async () => {
-        try {
-            setAssigning(true);
-            setError('');
-            setSuccess('');
-
-            await removeDesigner(projectId);
-
-            setSelectedDesigner('');
-            setSuccess('تم إزالة Designer من المشروع.');
-
-            await loadProject();
-        } catch (err) {
-            console.error('Remove designer error:', err);
-
-            setError(err?.message || 'تعذر إزالة الـ Designer.');
-        } finally {
-            setAssigning(false);
-        }
-    };
-
-    /* =====================================================
-       Presenter Assignment
-    ===================================================== */
-
-    const handleAssignPresenter = async () => {
-        if (!selectedPresenter) {
-            setError('اختر Presentation Designer أولاً.');
-            return;
-        }
-
-        try {
-            setAssigning(true);
-            setError('');
-            setSuccess('');
-
-            await assignPresentationDesigner(projectId, selectedPresenter);
-
-            setShowPresenterModal(false);
-            setSuccess('تم تعيين Presentation Designer وإرسال الإشعار.');
-
-            await loadProject();
-        } catch (err) {
-            console.error('Assign presenter error:', err);
-
-            setError(err?.message || 'تعذر تعيين Presentation Designer.');
-        } finally {
-            setAssigning(false);
-        }
-    };
-
-    const handleRemovePresenter = async () => {
-        try {
-            setAssigning(true);
-            setError('');
-            setSuccess('');
-
-            await removePresentationDesigner(projectId);
-
-            setSelectedPresenter('');
-            setSuccess('تم إزالة Presentation Designer.');
-
-            await loadProject();
-        } catch (err) {
-            console.error('Remove presenter error:', err);
-
-            setError(err?.message || 'تعذر إزالة Presentation Designer.');
-        } finally {
-            setAssigning(false);
-        }
-    };
-
-    /* =====================================================
-       Checkpoints
-    ===================================================== */
-
-    const refreshProjectFromResponse = (response) => {
+    const refreshProjectFromResponse = async (response) => {
         const updated =
             response?.project ||
             response?.data?.project ||
@@ -654,9 +608,13 @@ export default function CoordinatorProjectDetails() {
             (updated._id || updated.projectName)
         ) {
             setProject(updated);
-            fillForm(updated);
+            buildFormFromProject(updated);
         } else {
-            loadProject();
+            try {
+                await loadProject(false);
+            } catch (err) {
+                console.error('Refresh project error:', err);
+            }
         }
     };
 
@@ -677,7 +635,7 @@ export default function CoordinatorProjectDetails() {
                 description: ''
             });
 
-            refreshProjectFromResponse(response);
+            await refreshProjectFromResponse(response);
 
             setNewCheckpointTitle('');
             setShowAddCheckpoint(false);
@@ -689,6 +647,91 @@ export default function CoordinatorProjectDetails() {
         }
     };
 
+    /* ---------- Edit checkpoint title ---------- */
+
+    const startEditCheckpoint = (checkpoint) => {
+        setEditingCpId(getCheckpointId(checkpoint));
+        setEditingCpTitle(checkpoint?.title || '');
+        setError('');
+    };
+
+    const cancelEditCheckpoint = () => {
+        setEditingCpId(null);
+        setEditingCpTitle('');
+    };
+
+    const handleUpdateCheckpoint = async (event, checkpoint) => {
+        event.preventDefault();
+
+        const id = getCheckpointId(checkpoint);
+        const title = editingCpTitle.trim();
+
+        if (!id) {
+            setError('معرف الـ Checkpoint غير موجود.');
+            return;
+        }
+
+        if (!title) {
+            setError('اكتب اسم الـ Checkpoint.');
+            return;
+        }
+
+        if (title === (checkpoint?.title || '')) {
+            cancelEditCheckpoint();
+            return;
+        }
+
+        try {
+            setCpSaving(true);
+            setError('');
+            setSuccess('');
+
+            await updateCheckpoint(projectId, id, { title });
+
+            await loadProject(false);
+
+            cancelEditCheckpoint();
+            setSuccess('تم تعديل الـ Checkpoint.');
+        } catch (err) {
+            setError(err?.message || 'تعذر تعديل الـ Checkpoint.');
+        } finally {
+            setCpSaving(false);
+        }
+    };
+
+    /* ---------- Delete checkpoint ---------- */
+
+    const handleDeleteCheckpoint = async () => {
+        const id = getCheckpointId(cpToDelete);
+
+        if (!id) {
+            setCpToDelete(null);
+            setError('معرف الـ Checkpoint غير موجود.');
+            return;
+        }
+
+        try {
+            setCpDeleting(true);
+            setError('');
+            setSuccess('');
+
+            await deleteCheckpoint(projectId, id);
+
+            setCpToDelete(null);
+
+            await loadProject(false);
+
+            setSuccess('تم حذف الـ Checkpoint نهائيًا.');
+        } catch (err) {
+            setCpToDelete(null);
+            setError(err?.message || 'تعذر حذف الـ Checkpoint.');
+        } finally {
+            setCpDeleting(false);
+        }
+    };
+
+    /* ---------- Review ---------- */
+
     const handleCheckpointReview = async (checkpoint, action) => {
         const id = getCheckpointId(checkpoint);
 
@@ -697,7 +740,10 @@ export default function CoordinatorProjectDetails() {
             return;
         }
 
-        const revisionNote = (revisionDrafts[id] || '').trim();
+        const revisionNote =
+            action === 'request_revision'
+                ? (revisionDrafts[id] || '').trim()
+                : '';
 
         if (action === 'request_revision' && !revisionNote) {
             setError('اكتب التعليق (التعديل المطلوب) قبل الإرسال.');
@@ -716,7 +762,7 @@ export default function CoordinatorProjectDetails() {
                 revisionNote
             );
 
-            refreshProjectFromResponse(response);
+            await refreshProjectFromResponse(response);
 
             if (action === 'request_revision') {
                 setOpenEditId(null);
@@ -743,7 +789,7 @@ export default function CoordinatorProjectDetails() {
 
             const response = await startRender(projectId);
 
-            refreshProjectFromResponse(response);
+            await refreshProjectFromResponse(response);
 
             setSuccess('تم بدء مرحلة الـ Render، وسيظهر للمصمم أن يبدأ العمل.');
         } catch (err) {
@@ -757,17 +803,146 @@ export default function CoordinatorProjectDetails() {
     };
 
     /* =====================================================
+       Designer Assignment
+    ===================================================== */
+
+    const handleAssignDesigner = async () => {
+        if (!selectedDesigner) {
+            setError('اختر Designer أولاً.');
+            return;
+        }
+
+        try {
+            setAssigning(true);
+            setError('');
+            setSuccess('');
+
+            await assignDesigner(projectId, selectedDesigner);
+
+            setShowDesignerModal(false);
+            setSuccess('تم تعيين الـ Designer للمشروع وإرسال الإشعار.');
+
+            await loadProject(false);
+        } catch (err) {
+            console.error('Assign designer error:', err);
+
+            setError(err?.message || 'تعذر تعيين الـ Designer.');
+        } finally {
+            setAssigning(false);
+        }
+    };
+
+    const handleRemoveDesigner = async () => {
+        try {
+            setAssigning(true);
+            setError('');
+            setSuccess('');
+
+            await removeDesigner(projectId);
+
+            setSelectedDesigner('');
+            setSuccess('تم إزالة Designer من المشروع.');
+
+            await loadProject(false);
+        } catch (err) {
+            console.error('Remove designer error:', err);
+
+            setError(err?.message || 'تعذر إزالة الـ Designer.');
+        } finally {
+            setAssigning(false);
+        }
+    };
+
+    /* =====================================================
+       Presenter Assignment
+    ===================================================== */
+
+    const handleAssignPresenter = async () => {
+        if (!selectedPresenter) {
+            setError('اختر Presentation Designer أولاً.');
+            return;
+        }
+
+        try {
+            setAssigning(true);
+            setError('');
+            setSuccess('');
+
+            await assignPresenter(projectId, selectedPresenter);
+
+            setShowPresenterModal(false);
+            setSuccess('تم تعيين Presentation Designer وإرسال الإشعار.');
+
+            await loadProject(false);
+        } catch (err) {
+            console.error('Assign presenter error:', err);
+
+            setError(err?.message || 'تعذر تعيين Presentation Designer.');
+        } finally {
+            setAssigning(false);
+        }
+    };
+
+    const handleRemovePresenter = async () => {
+        try {
+            setAssigning(true);
+            setError('');
+            setSuccess('');
+
+            await removePresenter(projectId);
+
+            setSelectedPresenter('');
+            setSuccess('تم إزالة Presentation Designer.');
+
+            await loadProject(false);
+        } catch (err) {
+            console.error('Remove presenter error:', err);
+
+            setError(err?.message || 'تعذر إزالة Presentation Designer.');
+        } finally {
+            setAssigning(false);
+        }
+    };
+
+    /* =====================================================
+       Delete
+    ===================================================== */
+
+    const handleDelete = async () => {
+        try {
+            setDeleting(true);
+            setError('');
+
+            await deleteProject(projectId);
+
+            navigate('/coordinator/dashboard', {
+                replace: true,
+                state: {
+                    message: 'تم حذف المشروع بنجاح.'
+                }
+            });
+        } catch (err) {
+            console.error('Delete project error:', err);
+
+            setError(err?.message || 'تعذر حذف المشروع.');
+
+            setDeleting(false);
+            setShowDeleteModal(false);
+        }
+    };
+
+    /* =====================================================
        Logout / Navigation
     ===================================================== */
 
     const handleLogout = async () => {
         try {
             await logoutUser();
-        } catch {
-            // Ignore logout errors.
+        } catch (err) {
+            console.error('Logout error:', err);
+        } finally {
+            navigate('/login', { replace: true });
         }
-
-        navigate('/login', { replace: true });
     };
 
     const handleBack = () => {
@@ -827,9 +1002,6 @@ export default function CoordinatorProjectDetails() {
 
     const briefInfo = getBriefInfo(project);
 
-    const designerAssigned = Boolean(getDesignerId(project));
-    const presenterAssigned = Boolean(getPresenterId(project));
-
     const checkpoints = Array.isArray(project.checkpoints)
         ? project.checkpoints
         : [];
@@ -848,22 +1020,14 @@ export default function CoordinatorProjectDetails() {
         approvedCount === checkpoints.length &&
         !checkpointBusy;
 
+    const designerAssigned = Boolean(getDesignerId(project));
+    const presenterAssigned = Boolean(getPresenterId(project));
+
     /* =====================================================
-       Designer options (one list per modal)
+       Designer options (shared by both modals)
     ===================================================== */
 
     const designerOptions = designers.map((designer) => {
-        const id = getId(designer);
-
-        return (
-            <option key={id} value={id}>
-                {getUserName(designer)}
-                {designer.email ? ` — ${designer.email}` : ''}
-            </option>
-        );
-    });
-
-    const presenterOptions = presentationDesigners.map((designer) => {
         const id = getId(designer);
 
         return (
@@ -1001,6 +1165,14 @@ export default function CoordinatorProjectDetails() {
                                     </button>
                                 )}
 
+                                <button
+                                    type="button"
+                                    className="delete-button"
+                                    onClick={() => setShowDeleteModal(true)}
+                                >
+                                    حذف المشروع
+                                </button>
+
                             </div>
 
                         </div>
@@ -1020,15 +1192,32 @@ export default function CoordinatorProjectDetails() {
                                 </div>
 
                                 <div className="form-group full-width">
-                                    <label>Brief (نص أو رابط)</label>
-                                    <input
-                                        name="brief"
-                                        value={form.brief}
-                                        onChange={handleChange}
-                                        placeholder="Brief"
-                                        dir="ltr"
-                                        disabled={saving}
-                                    />
+                                    <label>Brief Name</label>
+
+                                    <div className="brief-file-row">
+                                        <input
+                                            name="briefName"
+                                            value={form.briefName}
+                                            onChange={handleChange}
+                                            placeholder="Brief Name"
+                                            dir="auto"
+                                            disabled={saving || uploadingBrief}
+                                        />
+
+                                        <label
+                                            className={`brief-file-button ${
+                                                saving || uploadingBrief ? 'disabled' : ''
+                                            }`}
+                                        >
+                                            {uploadingBrief ? 'جاري الرفع...' : 'Choose File'}
+                                            <input
+                                                type="file"
+                                                hidden
+                                                onChange={handleBriefFile}
+                                                disabled={saving || uploadingBrief}
+                                            />
+                                        </label>
+                                    </div>
                                 </div>
 
                                 <div className="form-group full-width">
@@ -1098,12 +1287,8 @@ export default function CoordinatorProjectDetails() {
                                     <button
                                         type="button"
                                         className="cancel-button"
-                                        onClick={() => {
-                                            fillForm(project);
-                                            setIsEditing(false);
-                                            setError('');
-                                        }}
-                                        disabled={saving}
+                                        onClick={cancelEdit}
+                                        disabled={saving || uploadingBrief}
                                     >
                                         إلغاء
                                     </button>
@@ -1111,7 +1296,7 @@ export default function CoordinatorProjectDetails() {
                                     <button
                                         type="submit"
                                         className="save-button"
-                                        disabled={saving}
+                                        disabled={saving || uploadingBrief}
                                     >
                                         {saving ? 'جاري الحفظ...' : 'حفظ التعديلات'}
                                     </button>
@@ -1219,9 +1404,9 @@ export default function CoordinatorProjectDetails() {
                                         type="button"
                                         className="complete-button"
                                         onClick={() => handleStatusChange('completed')}
-                                        disabled={statusLoading}
+                                        disabled={saving}
                                     >
-                                        {statusLoading ? 'جاري التحديث...' : 'Finished'}
+                                        {saving ? 'جاري التحديث...' : 'Finished'}
                                     </button>
                                 )}
 
@@ -1230,9 +1415,9 @@ export default function CoordinatorProjectDetails() {
                                         type="button"
                                         className="reopen-button"
                                         onClick={() => handleStatusChange('in-progress')}
-                                        disabled={statusLoading}
+                                        disabled={saving}
                                     >
-                                        {statusLoading ? 'جاري التحديث...' : 'إعادة فتح المشروع'}
+                                        {saving ? 'جاري التحديث...' : 'إعادة فتح المشروع'}
                                     </button>
                                 )}
 
@@ -1412,6 +1597,7 @@ export default function CoordinatorProjectDetails() {
                                     const busy = checkpointBusy === String(id);
                                     const canReview = Boolean(file.url) && !approved && !renderStarted;
                                     const editOpen = openEditId === id && id !== null;
+                                    const titleEditing = editingCpId === id && id !== null;
 
                                     return (
                                         <div
@@ -1425,9 +1611,50 @@ export default function CoordinatorProjectDetails() {
 
                                                 <span className="cp-index">{index + 1}</span>
 
-                                                <strong dir="auto">
-                                                    {checkpoint.title || `Checkpoint ${index + 1}`}
-                                                </strong>
+                                                {titleEditing ? (
+                                                    <form
+                                                        className="cp-title-edit"
+                                                        onSubmit={(event) =>
+                                                            handleUpdateCheckpoint(event, checkpoint)
+                                                        }
+                                                    >
+                                                        <input
+                                                            type="text"
+                                                            value={editingCpTitle}
+                                                            onChange={(event) =>
+                                                                setEditingCpTitle(event.target.value)
+                                                            }
+                                                            dir="auto"
+                                                            autoFocus
+                                                            disabled={cpSaving}
+                                                        />
+
+                                                        <div className="cp-title-edit-actions">
+
+                                                            <button
+                                                                type="submit"
+                                                                className="cp-mini save"
+                                                                disabled={cpSaving || !editingCpTitle.trim()}
+                                                            >
+                                                                {cpSaving ? 'جاري الحفظ...' : 'حفظ'}
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                className="cp-mini edit"
+                                                                onClick={cancelEditCheckpoint}
+                                                                disabled={cpSaving}
+                                                            >
+                                                                إلغاء
+                                                            </button>
+
+                                                        </div>
+                                                    </form>
+                                                ) : (
+                                                    <strong dir="auto">
+                                                        {checkpoint.title || `Checkpoint ${index + 1}`}
+                                                    </strong>
+                                                )}
 
                                                 {checkpoint.description && (
                                                     <small dir="auto">{checkpoint.description}</small>
@@ -1438,6 +1665,28 @@ export default function CoordinatorProjectDetails() {
                                                     <span className={`cp-state ${state}`}>
                                                         {CHECKPOINT_STATE_LABELS[state]}
                                                     </span>
+
+                                                    {!titleEditing && (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                className="cp-mini edit"
+                                                                onClick={() => startEditCheckpoint(checkpoint)}
+                                                                disabled={!id || cpSaving}
+                                                            >
+                                                                تعديل
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                className="cp-mini delete"
+                                                                onClick={() => setCpToDelete(checkpoint)}
+                                                                disabled={!id || cpSaving}
+                                                            >
+                                                                حذف
+                                                            </button>
+                                                        </>
+                                                    )}
 
                                                 </div>
 
@@ -1573,14 +1822,6 @@ export default function CoordinatorProjectDetails() {
                                             ? 'Render Started ✓'
                                             : 'Start Render'}
                                 </button>
-
-                                {!renderStarted && (
-                                    <small>
-                                        {approvedCount === checkpoints.length
-                                            ? ''
-                                            : ''}
-                                    </small>
-                                )}
 
                             </div>
                         </>
@@ -1867,7 +2108,7 @@ export default function CoordinatorProjectDetails() {
                                 onChange={(event) => setSelectedPresenter(event.target.value)}
                             >
                                 <option value="">اختر Presentation Designer</option>
-                                {presenterOptions}
+                                {designerOptions}
                             </select>
 
                         </div>
@@ -1890,6 +2131,110 @@ export default function CoordinatorProjectDetails() {
                                 onClick={handleAssignPresenter}
                             >
                                 {assigning ? 'جاري التعيين...' : 'تعيين Presentation Designer'}
+                            </button>
+
+                        </div>
+
+                    </div>
+
+                </div>
+            )}
+
+            {/* =====================================================
+                Delete Project Modal
+            ===================================================== */}
+
+            {showDeleteModal && (
+                <div
+                    className="modal-overlay"
+                    onMouseDown={() => {
+                        if (!deleting) setShowDeleteModal(false);
+                    }}
+                >
+
+                    <div
+                        className="modal delete-modal"
+                        onMouseDown={(event) => event.stopPropagation()}
+                    >
+
+                        <div className="delete-icon">Done</div>
+
+                        <h2>حذف المشروع؟</h2>
+
+                        <p>
+                            سيتم حذف مشروع
+                            <strong> {project.projectName} </strong>
+                            نهائيًا. هذا الإجراء لا يمكن التراجع عنه.
+                        </p>
+
+                        <div className="modal-actions center">
+
+                            <button
+                                type="button"
+                                className="cancel-button"
+                                disabled={deleting}
+                                onClick={() => setShowDeleteModal(false)}
+                            >
+                                إلغاء
+                            </button>
+
+                            <button
+                                type="button"
+                                className="danger-button"
+                                disabled={deleting}
+                                onClick={handleDelete}
+                            >
+                                {deleting ? 'جاري الحذف...' : 'نعم، حذف المشروع'}
+                            </button>
+
+                        </div>
+
+                    </div>
+
+                </div>
+            )}
+
+            {/* =====================================================
+                Delete Checkpoint Confirm Modal
+            ===================================================== */}
+
+            {cpToDelete && (
+                <div
+                    className="modal-overlay"
+                    onMouseDown={() => {
+                        if (!cpDeleting) setCpToDelete(null);
+                    }}
+                >
+
+                    <div
+                        className="modal delete-modal"
+                        onMouseDown={(event) => event.stopPropagation()}
+                    >
+
+                        <h2>هل تريد حذفها نهائيا؟</h2>
+
+                        <p dir="auto">
+                            {cpToDelete.title || 'Checkpoint'}
+                        </p>
+
+                        <div className="modal-actions center">
+
+                            <button
+                                type="button"
+                                className="danger-button"
+                                disabled={cpDeleting}
+                                onClick={handleDeleteCheckpoint}
+                            >
+                                {cpDeleting ? 'جاري الحذف...' : 'نعم'}
+                            </button>
+
+                            <button
+                                type="button"
+                                className="cancel-button"
+                                disabled={cpDeleting}
+                                onClick={() => setCpToDelete(null)}
+                            >
+                                لا
                             </button>
 
                         </div>
@@ -1974,6 +2319,22 @@ export default function CoordinatorProjectDetails() {
                     font-weight: 900;
                     letter-spacing: -0.5px;
                 }
+
+                .delete-button {
+                    min-height: 39px;
+                    padding: 0 13px;
+                    border: 1px solid #fecdd3;
+                    border-radius: 10px;
+                    background: #fff1f2;
+                    color: #be123c;
+                    font-family: inherit;
+                    font-size: 12px;
+                    font-weight: 800;
+                    cursor: pointer;
+                    transition: all 0.2s ease;
+                }
+
+                .delete-button:hover { background: #ffe4e6; transform: translateY(-1px); }
 
                 .alert {
                     display: flex;
@@ -2194,6 +2555,30 @@ export default function CoordinatorProjectDetails() {
                 .form-group textarea:disabled,
                 .form-group select:disabled { background: #f8fafc; opacity: 0.7; }
 
+                /* Brief name + Choose File */
+
+                .brief-file-row { display: flex; gap: 8px; }
+                .brief-file-row > input { flex: 1; min-width: 0; }
+
+                .form-group label.brief-file-button {
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    margin: 0;
+                    min-height: 44px;
+                    padding: 0 18px;
+                    border-radius: 10px;
+                    background: #111827;
+                    color: #ffffff;
+                    cursor: pointer;
+                    white-space: nowrap;
+                }
+
+                .form-group label.brief-file-button.disabled {
+                    opacity: 0.55;
+                    cursor: not-allowed;
+                }
+
                 .form-row {
                     grid-column: 1 / -1;
                     display: grid;
@@ -2210,7 +2595,8 @@ export default function CoordinatorProjectDetails() {
                 }
 
                 .cancel-button,
-                .save-button {
+                .save-button,
+                .danger-button {
                     min-height: 42px;
                     padding: 0 16px;
                     border-radius: 10px;
@@ -2222,9 +2608,11 @@ export default function CoordinatorProjectDetails() {
 
                 .cancel-button { border: 1px solid #cbd5e1; background: #ffffff; color: #334155; }
                 .save-button { border: none; background: #111827; color: #ffffff; }
+                .danger-button { border: none; background: #be123c; color: #ffffff; }
 
                 .cancel-button:disabled,
-                .save-button:disabled { opacity: 0.55; cursor: not-allowed; }
+                .save-button:disabled,
+                .danger-button:disabled { opacity: 0.55; cursor: not-allowed; }
 
                 .side-column { display: flex; flex-direction: column; gap: 17px; }
 
@@ -2524,7 +2912,7 @@ export default function CoordinatorProjectDetails() {
 
                 .cp-title-box small { color: #64748b; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 
-                /* State pill */
+                /* State pill + small edit / delete buttons beside it */
 
                 .cp-state-row {
                     width: 100%;
@@ -2546,6 +2934,56 @@ export default function CoordinatorProjectDetails() {
                 .cp-state.review { background: #dbeafe; color: #1d4ed8; }
                 .cp-state.revision { background: #fef3c7; color: #92400e; }
                 .cp-state.approved { background: #dcfce7; color: #166534; }
+
+                .cp-mini {
+                    min-height: 26px;
+                    padding: 0 10px;
+                    border-radius: 999px;
+                    font-family: inherit;
+                    font-size: 10px;
+                    font-weight: 900;
+                    cursor: pointer;
+                    transition: background 0.15s ease;
+                }
+
+                .cp-mini.edit { border: 1px solid #cbd5e1; background: #ffffff; color: #334155; }
+                .cp-mini.edit:hover:not(:disabled) { background: #f1f5f9; }
+
+                .cp-mini.delete { border: 1px solid #fecdd3; background: #fff1f2; color: #be123c; }
+                .cp-mini.delete:hover:not(:disabled) { background: #ffe4e6; }
+
+                .cp-mini.save { border: 1px solid #111827; background: #111827; color: #ffffff; }
+
+                .cp-mini:disabled { opacity: 0.5; cursor: not-allowed; }
+
+                /* Inline title edit */
+
+                .cp-title-edit {
+                    width: 100%;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 7px;
+                }
+
+                .cp-title-edit input {
+                    width: 100%;
+                    min-height: 38px;
+                    padding: 0 10px;
+                    border: 1px solid #cbd5e1;
+                    border-radius: 9px;
+                    background: #ffffff;
+                    color: #1e293b;
+                    font-family: inherit;
+                    font-size: 13px;
+                    outline: none;
+                }
+
+                .cp-title-edit input:focus {
+                    border-color: #64748b;
+                    box-shadow: 0 0 0 3px rgba(100, 116, 139, 0.1);
+                }
+
+                .cp-title-edit-actions { display: flex; gap: 6px; }
 
                 .cp-design-box {
                     position: relative;
@@ -2732,8 +3170,6 @@ export default function CoordinatorProjectDetails() {
                 .start-render-button:disabled { opacity: 0.5; cursor: not-allowed; }
                 .start-render-button.started:disabled { opacity: 1; cursor: default; }
 
-                .cp-start-render small { color: #94a3b8; font-size: 11px; text-align: center; }
-
                 /* =============================================
                    Files
                 ============================================= */
@@ -2899,6 +3335,8 @@ export default function CoordinatorProjectDetails() {
                     box-shadow: 0 25px 70px rgba(15, 23, 42, 0.25);
                 }
 
+                .delete-modal { width: min(440px, 100%); text-align: center; }
+
                 .modal-header {
                     display: flex;
                     justify-content: space-between;
@@ -2927,6 +3365,30 @@ export default function CoordinatorProjectDetails() {
                     justify-content: flex-start;
                     gap: 8px;
                     margin-top: 20px;
+                }
+
+                .modal-actions.center { justify-content: center; }
+
+                .delete-icon {
+                    width: 58px;
+                    height: 58px;
+                    margin: 0 auto 13px;
+                    border-radius: 17px;
+                    background: #fff1f2;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    font-size: 25px;
+                }
+
+                .delete-modal h2 { margin: 0; color: #111827; font-size: 19px; }
+
+                .delete-modal p {
+                    margin: 9px 0 0;
+                    color: #64748b;
+                    font-size: 12px;
+                    line-height: 1.8;
+                    overflow-wrap: anywhere;
                 }
 
                 /* Responsive */
